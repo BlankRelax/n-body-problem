@@ -118,7 +118,9 @@ impl IntegratorKind {
         match self {
             IntegratorKind::Leapfrog => "kick-drift-kick leapfrog: 2nd order, symplectic, 1 force evaluation",
             IntegratorKind::Yoshida4 => "Yoshida (1990) triple-jump composition: 4th order, symplectic, 3 force evaluations",
-            IntegratorKind::Pefrl => "Omelyan-Mryglod-Folk (2002) PEFRL: 4th order, symplectic, 4 force evaluations, smallest error constant",
+            IntegratorKind::Pefrl => {
+                "Omelyan-Mryglod-Folk (2002) PEFRL: 4th order, symplectic, 4 force evaluations, smallest error constant"
+            }
             IntegratorKind::Rk4 => "classical Runge-Kutta: 4th order, NOT symplectic (energy drifts), 4 force evaluations",
         }
     }

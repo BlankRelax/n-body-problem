@@ -407,7 +407,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test` runs 61 unit tests, among them:
+`cargo test --workspace` runs 79 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -433,3 +433,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   +4.5° ejects.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
+* **Adaptive steps always advance the clock**, even in a head-on fall with
+  no lower bound on Δt, and inverted or non-positive step settings are
+  rejected with an error rather than a panic.
+* **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
+  adaptive steps, and merely selecting a body does not mark the system as
+  edited (which would discard the integrator's force cache every frame).

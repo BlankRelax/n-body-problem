@@ -151,7 +151,22 @@ fn run() -> Result<()> {
         Command::Run { scenario, duration, dt, integrator, collisions, output, samples, save } => {
             cmd_run(&scenario, duration, dt, integrator, collisions, output, samples, save)
         }
-        Command::Projectile { scenario, v_inf, b, mass, radius, material, core, direction, offset, distance, max_time, name, output, samples } => {
+        Command::Projectile {
+            scenario,
+            v_inf,
+            b,
+            mass,
+            radius,
+            material,
+            core,
+            direction,
+            offset,
+            distance,
+            max_time,
+            name,
+            output,
+            samples,
+        } => {
             let mut kv = HashMap::new();
             let mut put = |k: &str, v: Option<String>| {
                 if let Some(v) = v {
@@ -199,7 +214,9 @@ fn run() -> Result<()> {
                     let name = if sc.name.is_empty() { s } else { sc.name.clone() };
                     (sc, name)
                 }
-                None => (Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() }, "empty system".to_string()),
+                None => {
+                    (Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() }, "empty system".to_string())
+                }
             };
             let mut shell = Shell::from_built(sc.build()?, name)?;
             shell.run()
@@ -250,7 +267,9 @@ fn cmd_run(
     let (mut shell, sc) = open(scenario)?;
     let u = shell.units.clone();
     if let Some(dt) = dt {
-        shell.sim.set_timestep(TimestepPolicy::Fixed { dt: dt * u.sys.time });
+        let policy = TimestepPolicy::Fixed { dt: dt * u.sys.time };
+        policy.validate().map_err(|e| anyhow!("--dt: {e}"))?;
+        shell.sim.set_timestep(policy);
     }
     if let Some(i) = integrator {
         shell.sim.set_integrator(IntegratorKind::parse(&i).ok_or_else(|| anyhow!("unknown integrator '{i}'"))?);
@@ -258,7 +277,10 @@ fn cmd_run(
     if let Some(c) = collisions {
         shell.sim.set_collisions(CollisionMode::parse(&c).ok_or_else(|| anyhow!("unknown collision mode '{c}'"))?);
     }
-    let duration = duration.map(|d| d * u.sys.time).or_else(|| sc.simulation.duration.map(|d| d * u.sys.time)).ok_or_else(|| anyhow!("give --duration (the scenario has none)"))?;
+    let duration = duration
+        .map(|d| d * u.sys.time)
+        .or_else(|| sc.simulation.duration.map(|d| d * u.sys.time))
+        .ok_or_else(|| anyhow!("give --duration (the scenario has none)"))?;
 
     println!("== {} ==", shell.name);
     if !sc.description.is_empty() {
@@ -298,7 +320,13 @@ fn cmd_run(
     Ok(())
 }
 
-fn cmd_projectile(scenario: &str, kv: HashMap<String, String>, max_time: Option<f64>, output: Option<PathBuf>, samples: usize) -> Result<()> {
+fn cmd_projectile(
+    scenario: &str,
+    kv: HashMap<String, String>,
+    max_time: Option<f64>,
+    output: Option<PathBuf>,
+    samples: usize,
+) -> Result<()> {
     let (mut shell, sc) = open(scenario)?;
     let u = shell.units.clone();
     let spec = shell.projectile_from_args(&kv)?;
@@ -326,7 +354,12 @@ fn cmd_projectile(scenario: &str, kv: HashMap<String, String>, max_time: Option<
     let id = shell.sim.inject_projectile(&spec)?;
     {
         let b = shell.sim.system.get(id).unwrap();
-        println!("injected at {} with {} (start distance {})", u.vec_len(b.position), u.vec_speed(b.velocity), u.len(shell.sim.trackers.last().unwrap().start_distance));
+        println!(
+            "injected at {} with {} (start distance {})",
+            u.vec_len(b.position),
+            u.vec_speed(b.velocity),
+            u.len(shell.sim.trackers.last().unwrap().start_distance)
+        );
     }
     let mut csv = output.as_ref().map(CsvWriter::create).transpose()?;
     if let Some(c) = csv.as_mut() {
@@ -375,7 +408,15 @@ fn cmd_projectile(scenario: &str, kv: HashMap<String, String>, max_time: Option<
     Ok(())
 }
 
-fn cmd_sweep(scenario: &str, b: &str, v_inf: &str, log_b: bool, max_time: Option<f64>, kv: HashMap<String, String>, json: Option<PathBuf>) -> Result<()> {
+fn cmd_sweep(
+    scenario: &str,
+    b: &str,
+    v_inf: &str,
+    log_b: bool,
+    max_time: Option<f64>,
+    kv: HashMap<String, String>,
+    json: Option<PathBuf>,
+) -> Result<()> {
     let (shell, _) = open(scenario)?;
     let u = shell.units.clone();
     let template = shell.projectile_from_args(&kv).or_else(|e| shell.projectile.clone().ok_or(e))?;
@@ -457,7 +498,12 @@ fn cmd_info(scenario: &str) -> Result<()> {
             );
         }
     }
-    let t_dyn = nbody_core::force::min_dynamical_time(&shell.sim.system.positions(), &shell.sim.system.masses(), shell.sim.system.g, shell.sim.system.softening);
+    let t_dyn = nbody_core::force::min_dynamical_time(
+        &shell.sim.system.positions(),
+        &shell.sim.system.masses(),
+        shell.sim.system.g,
+        shell.sim.system.softening,
+    );
     if t_dyn.is_finite() {
         println!(
             "shortest two-body dynamical time {} (period {}); a fixed step of {} gives 1000 steps per shortest orbit",

@@ -92,13 +92,7 @@ impl Body {
     }
 
     /// A homogeneous body of the given material and mass.
-    pub fn uniform(
-        name: impl Into<String>,
-        material: Material,
-        mass: f64,
-        position: Vec3,
-        velocity: Vec3,
-    ) -> Result<Body, StructureError> {
+    pub fn uniform(name: impl Into<String>, material: Material, mass: f64, position: Vec3, velocity: Vec3) -> Result<Body, StructureError> {
         Ok(Body::new(name, SphericalStructure::uniform_with_mass(material, mass)?, position, velocity))
     }
 

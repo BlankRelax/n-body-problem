@@ -67,12 +67,7 @@ impl Material {
     ];
 
     pub fn custom(name: impl Into<String>, density: f64, restitution: f64) -> Material {
-        Material::Custom {
-            name: name.into(),
-            density,
-            restitution: restitution.clamp(0.0, 1.0),
-            colour: default_custom_colour(),
-        }
+        Material::Custom { name: name.into(), density, restitution: restitution.clamp(0.0, 1.0), colour: default_custom_colour() }
     }
 
     /// Bulk density in kg m^-3.
@@ -186,8 +181,7 @@ mod tests {
         }
         let w: Wrap = toml::from_str(r#"material = "iron""#).unwrap();
         assert_eq!(w.material, Material::Iron);
-        let w: Wrap =
-            toml::from_str(r#"material = { custom = { name = "foam", density = 50, restitution = 0.2 } }"#).unwrap();
+        let w: Wrap = toml::from_str(r#"material = { custom = { name = "foam", density = 50, restitution = 0.2 } }"#).unwrap();
         assert_eq!(w.material.density(), 50.0);
         assert_eq!(w.material.name(), "foam");
     }

@@ -343,9 +343,7 @@ mod tests {
         let r = s.bodies()[0].radius();
         let rb = Body::uniform("B", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
         let sum = r + rb;
-        s.add(
-            Body::uniform("B", Material::Iron, 1.0, Vec3::new(0.0, 0.999 * sum, 0.0), Vec3::new(-100.0, -0.1, 0.0)).unwrap(),
-        );
+        s.add(Body::uniform("B", Material::Iron, 1.0, Vec3::new(0.0, 0.999 * sum, 0.0), Vec3::new(-100.0, -0.1, 0.0)).unwrap());
         let ev = resolve(&mut s, CollisionMode::Physical);
         assert_eq!(ev.len(), 1);
         assert!(matches!(ev[0].outcome, CollisionOutcome::Bounced { .. }), "{:?}", ev[0]);

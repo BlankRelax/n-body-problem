@@ -21,9 +21,15 @@ pub const NAMES: &[(&str, &str)] = &[
     ("inner-solar-system", "Sun, Mercury to Mars, and the Moon around Earth"),
     ("earth-moon", "Earth and Moon (km, kg, hours)"),
     ("trappist-1", "TRAPPIST-1: seven Earth-sized planets in a resonant chain, all inside 0.07 au (au, solar masses, days)"),
-    ("lagrange-points", "Sun and Jupiter with probes parked at L1-L5 and Trojan swarms librating about L4 and L5; opens in the co-rotating frame"),
+    (
+        "lagrange-points",
+        "Sun and Jupiter with probes parked at L1-L5 and Trojan swarms librating about L4 and L5; opens in the co-rotating frame",
+    ),
     ("co-orbital", "Tadpole and horseshoe orbits: test masses sharing a planet's orbit, G = 1; opens in the co-rotating frame"),
-    ("lagrange-triangle", "Lagrange's equilateral solution: three unequal masses on homothetic ellipses that keep forming the same triangle, G = 1"),
+    (
+        "lagrange-triangle",
+        "Lagrange's equilateral solution: three unequal masses on homothetic ellipses that keep forming the same triangle, G = 1",
+    ),
     ("figure-eight", "Chenciner-Montgomery figure-eight choreography, G = 1"),
     ("butterfly", "Suvakov-Dmitrasinovic periodic three-body orbit 'butterfly I', G = 1"),
     ("moth", "Suvakov-Dmitrasinovic periodic three-body orbit 'moth I', G = 1"),
@@ -31,16 +37,25 @@ pub const NAMES: &[(&str, &str)] = &[
     ("yin-yang", "Suvakov-Dmitrasinovic periodic three-body orbit 'yin-yang I', G = 1"),
     ("goggles", "Suvakov-Dmitrasinovic periodic three-body orbit 'goggles', G = 1"),
     ("pythagorean", "Burrau's Pythagorean three-body problem (3-4-5 triangle), G = 1"),
-    ("sitnikov", "Sitnikov problem: a test mass bobbing through the centre of an eccentric binary along its axis, G = 1 (the view opens tilted)"),
+    (
+        "sitnikov",
+        "Sitnikov problem: a test mass bobbing through the centre of an eccentric binary along its axis, G = 1 (the view opens tilted)",
+    ),
     ("klemperer", "Klemperer rosette: five equal stars on a rotating pentagon, an exact equilibrium that eventually breaks, G = 1"),
     ("rosette", "Eight asteroids on one eccentric orbit (e = 0.7) turned by 45 degrees each: their trails draw an eight-petal rosette"),
     ("binary-planet", "Alpha-Centauri-like binary with an Earth-mass planet around the primary"),
-    ("kepler-16", "Kepler-16: a 0.69 + 0.20 solar-mass eclipsing binary with the circumbinary Saturn-mass planet Kepler-16b (au, solar masses, days)"),
+    (
+        "kepler-16",
+        "Kepler-16: a 0.69 + 0.20 solar-mass eclipsing binary with the circumbinary Saturn-mass planet Kepler-16b (au, solar masses, days)",
+    ),
     ("plummer", "200-body Plummer-sphere star cluster, Barnes-Hut forces (pc, solar masses, Myr)"),
     ("galaxy-collision", "Two disc galaxies of test stars on a slow prograde encounter: bridges and tidal tails (kpc, solar masses, Myr)"),
     ("projectile-capture", "Sun + Jupiter visited by a rogue Earth-mass planet aimed at Jupiter's orbit"),
     ("projectile-flyby", "Sun + Earth visited by a fast comet"),
-    ("giant-impact", "The Moon-forming impact: Mars-sized Theia grazes the proto-Earth at 45 degrees near the escape speed (km, Earth masses, hours)"),
+    (
+        "giant-impact",
+        "The Moon-forming impact: Mars-sized Theia grazes the proto-Earth at 45 degrees near the escape speed (km, Earth masses, hours)",
+    ),
 ];
 
 /// The presets arranged by theme, for menus.
@@ -108,14 +123,110 @@ struct Planet {
 }
 
 const PLANETS: [Planet; 8] = [
-    Planet { name: "Mercury", mass: 3.3011e23, radius: 2.4397e6, mantle: Material::Rock, core: Material::Iron, a: 0.38709927, e: 0.20563593, i: 7.00497902, long_node: 48.33076593, long_peri: 77.45779628, mean_long: 252.25032350 },
-    Planet { name: "Venus", mass: 4.8675e24, radius: 6.0518e6, mantle: Material::Rock, core: Material::Iron, a: 0.72333566, e: 0.00677672, i: 3.39467605, long_node: 76.67984255, long_peri: 131.60246718, mean_long: 181.97909950 },
-    Planet { name: "Earth", mass: 5.9724e24, radius: 6.3710e6, mantle: Material::Rock, core: Material::Iron, a: 1.00000261, e: 0.01671123, i: -0.00001531, long_node: 0.0, long_peri: 102.93768193, mean_long: 100.46457166 },
-    Planet { name: "Mars", mass: 6.4171e23, radius: 3.3895e6, mantle: Material::Rock, core: Material::Iron, a: 1.52371034, e: 0.09339410, i: 1.84969142, long_node: 49.55953891, long_peri: -23.94362959, mean_long: -4.55343205 },
-    Planet { name: "Jupiter", mass: 1.8982e27, radius: 6.9911e7, mantle: Material::Gas, core: Material::Rock, a: 5.20288700, e: 0.04838624, i: 1.30439695, long_node: 100.47390909, long_peri: 14.72847983, mean_long: 34.39644051 },
-    Planet { name: "Saturn", mass: 5.6834e26, radius: 5.8232e7, mantle: Material::Gas, core: Material::Rock, a: 9.53667594, e: 0.05386179, i: 2.48599187, long_node: 113.66242448, long_peri: 92.59887831, mean_long: 49.95424423 },
-    Planet { name: "Uranus", mass: 8.6810e25, radius: 2.5362e7, mantle: Material::Gas, core: Material::Ice, a: 19.18916464, e: 0.04725744, i: 0.77263783, long_node: 74.01692503, long_peri: 170.95427630, mean_long: 313.23810451 },
-    Planet { name: "Neptune", mass: 1.02413e26, radius: 2.4622e7, mantle: Material::Gas, core: Material::Ice, a: 30.06992276, e: 0.00859048, i: 1.77004347, long_node: 131.78422574, long_peri: 44.96476227, mean_long: -55.12002969 },
+    Planet {
+        name: "Mercury",
+        mass: 3.3011e23,
+        radius: 2.4397e6,
+        mantle: Material::Rock,
+        core: Material::Iron,
+        a: 0.38709927,
+        e: 0.20563593,
+        i: 7.00497902,
+        long_node: 48.33076593,
+        long_peri: 77.45779628,
+        mean_long: 252.25032350,
+    },
+    Planet {
+        name: "Venus",
+        mass: 4.8675e24,
+        radius: 6.0518e6,
+        mantle: Material::Rock,
+        core: Material::Iron,
+        a: 0.72333566,
+        e: 0.00677672,
+        i: 3.39467605,
+        long_node: 76.67984255,
+        long_peri: 131.60246718,
+        mean_long: 181.97909950,
+    },
+    Planet {
+        name: "Earth",
+        mass: 5.9724e24,
+        radius: 6.3710e6,
+        mantle: Material::Rock,
+        core: Material::Iron,
+        a: 1.00000261,
+        e: 0.01671123,
+        i: -0.00001531,
+        long_node: 0.0,
+        long_peri: 102.93768193,
+        mean_long: 100.46457166,
+    },
+    Planet {
+        name: "Mars",
+        mass: 6.4171e23,
+        radius: 3.3895e6,
+        mantle: Material::Rock,
+        core: Material::Iron,
+        a: 1.52371034,
+        e: 0.09339410,
+        i: 1.84969142,
+        long_node: 49.55953891,
+        long_peri: -23.94362959,
+        mean_long: -4.55343205,
+    },
+    Planet {
+        name: "Jupiter",
+        mass: 1.8982e27,
+        radius: 6.9911e7,
+        mantle: Material::Gas,
+        core: Material::Rock,
+        a: 5.20288700,
+        e: 0.04838624,
+        i: 1.30439695,
+        long_node: 100.47390909,
+        long_peri: 14.72847983,
+        mean_long: 34.39644051,
+    },
+    Planet {
+        name: "Saturn",
+        mass: 5.6834e26,
+        radius: 5.8232e7,
+        mantle: Material::Gas,
+        core: Material::Rock,
+        a: 9.53667594,
+        e: 0.05386179,
+        i: 2.48599187,
+        long_node: 113.66242448,
+        long_peri: 92.59887831,
+        mean_long: 49.95424423,
+    },
+    Planet {
+        name: "Uranus",
+        mass: 8.6810e25,
+        radius: 2.5362e7,
+        mantle: Material::Gas,
+        core: Material::Ice,
+        a: 19.18916464,
+        e: 0.04725744,
+        i: 0.77263783,
+        long_node: 74.01692503,
+        long_peri: 170.95427630,
+        mean_long: 313.23810451,
+    },
+    Planet {
+        name: "Neptune",
+        mass: 1.02413e26,
+        radius: 2.4622e7,
+        mantle: Material::Gas,
+        core: Material::Ice,
+        a: 30.06992276,
+        e: 0.00859048,
+        i: 1.77004347,
+        long_node: 131.78422574,
+        long_peri: 44.96476227,
+        mean_long: -55.12002969,
+    },
 ];
 
 fn planet_spec(p: &Planet) -> BodySpec {
@@ -217,12 +328,7 @@ pub fn inner_solar_system() -> Scenario {
         name: "Inner Solar System".into(),
         description: "Sun, Mercury, Venus, Earth (with the Moon) and Mars.".into(),
         units: UnitSpec::astronomical(),
-        simulation: SimulationSpec {
-            integrator: IntegratorKind::Yoshida4,
-            dt: Some(0.0001),
-            duration: Some(2.0),
-            ..Default::default()
-        },
+        simulation: SimulationSpec { integrator: IntegratorKind::Yoshida4, dt: Some(0.0001), duration: Some(2.0), ..Default::default() },
         bodies,
         projectile: None,
         view: ViewSpec::default(),
@@ -234,12 +340,7 @@ pub fn earth_moon() -> Scenario {
         name: "Earth and Moon".into(),
         description: "The Earth-Moon system in km, kg and hours; one sidereal month is 655.7 h.".into(),
         units: UnitSpec::new("km", "kg", "hour"),
-        simulation: SimulationSpec {
-            integrator: IntegratorKind::Yoshida4,
-            dt: Some(0.05),
-            duration: Some(655.7),
-            ..Default::default()
-        },
+        simulation: SimulationSpec { integrator: IntegratorKind::Yoshida4, dt: Some(0.05), duration: Some(655.7), ..Default::default() },
         bodies: vec![
             BodySpec {
                 name: "Earth".into(),
@@ -343,7 +444,10 @@ pub fn lagrange_points() -> Scenario {
     jup.position = Some(r_j);
     jup.velocity = Some(omega.cross(r_j));
     let mut bodies = vec![sun_spec(), jup];
-    let probe = |name: String, position: Vec3, velocity: Vec3| BodySpec { radius: Some(50e3 / AU), ..state_body(name, BodyKind::Asteroid, 1e-12, Material::Rock, position, velocity) };
+    let probe = |name: String, position: Vec3, velocity: Vec3| BodySpec {
+        radius: Some(50e3 / AU),
+        ..state_body(name, BodyKind::Asteroid, 1e-12, Material::Rock, position, velocity)
+    };
     // The exact points, nudged outward by a hair so the unstable ones (L1-L3)
     // show their instability within a few Jupiter years instead of waiting for round-off.
     for (k, p) in orbit::lagrange_points(Vec3::ZERO, m_sun, r_j, m_j, Vec3::Z).iter().enumerate() {
@@ -351,8 +455,10 @@ pub fn lagrange_points() -> Scenario {
         bodies.push(probe(format!("L{}", k + 1), position, omega.cross(position)));
     }
     // Trojan swarms: the Greek camp about L4 (leading) and the Trojan camp about L5 (trailing).
-    const GREEKS: [&str; 10] = ["Achilles", "Hektor", "Nestor", "Agamemnon", "Odysseus", "Ajax", "Diomedes", "Menelaus", "Telamon", "Antilochus"];
-    const TROJANS: [&str; 10] = ["Patroclus", "Priamus", "Aeneas", "Anchises", "Troilus", "Deiphobus", "Paris", "Antenor", "Polydoros", "Glaukos"];
+    const GREEKS: [&str; 10] =
+        ["Achilles", "Hektor", "Nestor", "Agamemnon", "Odysseus", "Ajax", "Diomedes", "Menelaus", "Telamon", "Antilochus"];
+    const TROJANS: [&str; 10] =
+        ["Patroclus", "Priamus", "Aeneas", "Anchises", "Troilus", "Deiphobus", "Paris", "Antenor", "Polydoros", "Glaukos"];
     let mut rng = rand::rngs::StdRng::seed_from_u64(4);
     for (camp, centre) in [(&GREEKS, 60.0f64), (&TROJANS, -60.0f64)] {
         for name in camp.iter() {
@@ -603,7 +709,14 @@ pub fn klemperer() -> Scenario {
         .map(|k| {
             let theta = 2.0 * PI * k as f64 / n as f64;
             let position = Vec3::new(r * theta.cos(), r * theta.sin(), 0.0);
-            state_body(format!("Star {}", k + 1), BodyKind::Star, m, materials[k % materials.len()].clone(), position, Vec3::Z.cross(position).normalized() * speed)
+            state_body(
+                format!("Star {}", k + 1),
+                BodyKind::Star,
+                m,
+                materials[k % materials.len()].clone(),
+                position,
+                Vec3::Z.cross(position).normalized() * speed,
+            )
         })
         .collect();
     Scenario {
@@ -638,7 +751,14 @@ pub fn rosette() -> Scenario {
             kind: Some(BodyKind::Asteroid),
             mass: Some(1e-10),
             material: Some(if k % 2 == 0 { Material::Ice } else { Material::Rock }),
-            orbit: Some(OrbitSpec { around: "Sun".into(), a: 1.0, e: 0.7, arg_periapsis: turn, mean_anomaly: Some(turn * 3.0), ..Default::default() }),
+            orbit: Some(OrbitSpec {
+                around: "Sun".into(),
+                a: 1.0,
+                e: 0.7,
+                arg_periapsis: turn,
+                mean_anomaly: Some(turn * 3.0),
+                ..Default::default()
+            }),
             ..Default::default()
         });
     }
@@ -832,7 +952,14 @@ pub fn galaxy_collision() -> Scenario {
                 let pos = Vec3::new(r * phi.cos(), r * phi.sin(), 0.0);
                 let vel = Vec3::Z.cross(pos).normalized() * speed;
                 k += 1;
-                bodies.push(state_body(format!("{label}{k:03}"), BodyKind::Particle, star_mass, if label == "a" { Material::Ice } else { Material::Gas }, centre + tilt(pos), v_centre + tilt(vel)));
+                bodies.push(state_body(
+                    format!("{label}{k:03}"),
+                    BodyKind::Particle,
+                    star_mass,
+                    if label == "a" { Material::Ice } else { Material::Gas },
+                    centre + tilt(pos),
+                    v_centre + tilt(vel),
+                ));
             }
         }
     };
@@ -1124,7 +1251,12 @@ mod tests {
                 let lon = corotating_longitude(&sim.system, "Sun", "Jupiter", &b.name);
                 let centre = if lon > 0.0 { 60.0 } else { -60.0 };
                 camp_dev = camp_dev.max((lon - centre).abs());
-                assert!(b.position.distance(jup.position) > 0.3 * a_j, "{} came within {} au of Jupiter", b.name, b.position.distance(jup.position) / AU);
+                assert!(
+                    b.position.distance(jup.position) > 0.3 * a_j,
+                    "{} came within {} au of Jupiter",
+                    b.name,
+                    b.position.distance(jup.position) / AU
+                );
             }
         }
         assert!(max_dev[0] < 2.0 && max_dev[1] < 2.0, "L4/L5 probes wandered by {max_dev:?} degrees over 300 yr");
@@ -1191,7 +1323,9 @@ mod tests {
 
     #[test]
     fn choreographies_close_after_one_period() {
-        for (name, period) in [("butterfly", 6.2356), ("moth", 14.8939), ("dragonfly", 21.2710), ("yin-yang", 17.3284), ("goggles", 10.4668)] {
+        for (name, period) in
+            [("butterfly", 6.2356), ("moth", 14.8939), ("dragonfly", 21.2710), ("yin-yang", 17.3284), ("goggles", 10.4668)]
+        {
             let built = preset(name).unwrap().build().unwrap();
             let x0 = built.system.positions();
             let mut sim = Simulation::new(built.system, built.config);
@@ -1222,7 +1356,8 @@ mod tests {
     #[ignore]
     fn trojan_ranges() {
         let built = lagrange_points().build().unwrap();
-        let names: Vec<String> = built.system.bodies().iter().map(|b| b.name.clone()).filter(|n| n.len() > 2 && n != "Sun" && n != "Jupiter").collect();
+        let names: Vec<String> =
+            built.system.bodies().iter().map(|b| b.name.clone()).filter(|n| n.len() > 2 && n != "Sun" && n != "Jupiter").collect();
         let mut sim = Simulation::new(built.system, built.config);
         let mut range: Vec<(f64, f64)> = vec![(f64::INFINITY, f64::NEG_INFINITY); names.len()];
         for _ in 0..120 {

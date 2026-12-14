@@ -2,6 +2,7 @@
 //! time-step policy and the collision handling, and keeps the bookkeeping
 //! (energy error, collision log, projectile trackers) up to date.
 
+use crate::body::BodyId;
 use crate::collision::{self, CollisionEvent, CollisionMode};
 use crate::diagnostics::{ConservationTracker, Diagnostics};
 use crate::force::{self, ForceMethod};
@@ -9,7 +10,6 @@ use crate::integrator::{Integrator, IntegratorKind, State};
 use crate::projectile::{Outcome, ProjectileError, ProjectileSpec, ProjectileTracker};
 use crate::system::NBodySystem;
 use crate::vector::Vec3;
-use crate::body::BodyId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -39,6 +39,25 @@ impl TimestepPolicy {
             TimestepPolicy::Adaptive { dt_max, .. } => dt_max,
         }
     }
+
+    /// Check that the policy can drive a run: a positive finite fixed step,
+    /// or a positive finite `η` with `0 ≤ dt_min ≤ dt_max` (`dt_max` may be
+    /// infinite).
+    pub fn validate(&self) -> Result<(), String> {
+        let positive = |x: f64| x > 0.0 && x.is_finite();
+        match *self {
+            TimestepPolicy::Fixed { dt } if !positive(dt) => Err(format!("time step must be positive and finite, got {dt}")),
+            TimestepPolicy::Fixed { .. } => Ok(()),
+            TimestepPolicy::Adaptive { eta, .. } if !positive(eta) => Err(format!("adaptive eta must be positive and finite, got {eta}")),
+            TimestepPolicy::Adaptive { dt_min, dt_max, .. } if !(dt_min == 0.0 || positive(dt_min)) || dt_max.is_nan() || dt_max <= 0.0 => {
+                Err(format!("adaptive steps need 0 <= dt_min and 0 < dt_max, got dt_min = {dt_min}, dt_max = {dt_max}"))
+            }
+            TimestepPolicy::Adaptive { dt_min, dt_max, .. } if dt_min > dt_max => {
+                Err(format!("adaptive dt_min ({dt_min}) exceeds dt_max ({dt_max})"))
+            }
+            TimestepPolicy::Adaptive { .. } => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +77,12 @@ impl Default for SimulationConfig {
             collisions: CollisionMode::Physical,
         }
     }
+}
+
+/// The shortest step that still moves a clock reading `t` forward: a few
+/// units in the last place of `t`.
+pub fn clock_resolution(t: f64) -> f64 {
+    4.0 * f64::EPSILON * t.abs()
 }
 
 pub struct Simulation {
@@ -154,17 +179,23 @@ impl Simulation {
     }
 
     /// Time step the policy selects for the current state.
+    ///
+    /// An adaptive step is never shorter than [`clock_resolution`] at the
+    /// current time: during a near-singular encounter with `dt_min = 0` (the
+    /// default) `η · t_dyn` can otherwise shrink below the spacing of `f64`
+    /// values around `t`, so that `t + dt == t`: the bodies would move while
+    /// the clock stood still, and loops that run "until the clock reaches
+    /// t_end" would burn steps without getting any closer.
     pub fn choose_dt(&mut self) -> f64 {
         self.sync_state();
         match self.config.timestep {
             TimestepPolicy::Fixed { dt } => dt,
             TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
                 let t = force::min_dynamical_time(&self.state.pos, &self.mass, self.system.g, self.system.softening);
-                if t.is_finite() {
-                    (eta * t).clamp(dt_min, dt_max)
-                } else {
-                    dt_max
-                }
+                // `max`/`min` rather than `clamp`, which panics if a hand-made
+                // policy has dt_min > dt_max (`validate` reports that case).
+                let dt = if t.is_finite() { (eta * t).max(dt_min).min(dt_max) } else { dt_max };
+                dt.max(clock_resolution(self.system.time).min(dt_max))
             }
         }
     }
@@ -310,7 +341,8 @@ mod tests {
 
     fn sun_earth() -> NBodySystem {
         let mut s = NBodySystem::si();
-        let sun = s.add(Body::uniform("Sun", Material::Plasma, M_SUN, Vec3::ZERO, Vec3::ZERO).unwrap().with_kind(crate::body::BodyKind::Star));
+        let sun =
+            s.add(Body::uniform("Sun", Material::Plasma, M_SUN, Vec3::ZERO, Vec3::ZERO).unwrap().with_kind(crate::body::BodyKind::Star));
         let earth = s.add(Body::uniform("Earth", Material::Rock, M_EARTH, Vec3::new(AU, 0.0, 0.0), Vec3::ZERO).unwrap());
         s.set_circular_orbit(earth, sun, Vec3::Z).unwrap();
         s.move_to_barycentre();
@@ -361,6 +393,57 @@ mod tests {
         let dt_peri = sim.choose_dt();
         assert!(dt_peri < dt_apo / 20.0, "apo {dt_apo} peri {dt_peri}");
         assert!(sim.energy_error().abs() < 1e-3);
+    }
+
+    /// Two point masses falling straight onto each other with adaptive steps
+    /// and no lower bound on dt: the step shrinks geometrically as they close
+    /// in, far below the clock's resolution. Every step must still move the
+    /// clock forward, or the bodies would move while the time stood still.
+    #[test]
+    fn adaptive_steps_always_advance_the_clock() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 0.5, Vec3::new(-0.5, 0.0, 0.0), Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 0.5, Vec3::new(0.5, 0.0, 0.0), Vec3::ZERO).unwrap());
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Leapfrog,
+            timestep: TimestepPolicy::Adaptive { eta: 0.05, dt_min: 0.0, dt_max: 0.01 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::None,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        // Free fall from rest at separation 1 under G(m1+m2) = 1 takes π/(2√2) ≈ 1.11.
+        let mut steps = 0;
+        while sim.system.time < 2.0 {
+            let before = sim.system.time;
+            let dt = sim.choose_dt().min(2.0 - before);
+            sim.step_with(dt);
+            assert!(sim.system.time > before, "step {steps}: dt = {dt:e} left the clock at {before}");
+            steps += 1;
+            assert!(steps < 100_000);
+        }
+        assert_eq!(sim.system.time, 2.0);
+    }
+
+    #[test]
+    fn timestep_policies_are_validated() {
+        assert!(TimestepPolicy::fixed(0.1).validate().is_ok());
+        assert!(TimestepPolicy::fixed(0.0).validate().is_err());
+        assert!(TimestepPolicy::fixed(f64::NAN).validate().is_err());
+        let adaptive = |eta, dt_min, dt_max| TimestepPolicy::Adaptive { eta, dt_min, dt_max };
+        assert!(adaptive(0.01, 0.0, f64::INFINITY).validate().is_ok());
+        assert!(adaptive(0.01, 1e-6, 1e-2).validate().is_ok());
+        assert!(adaptive(0.0, 0.0, 1.0).validate().is_err());
+        assert!(adaptive(0.01, -1.0, 1.0).validate().is_err());
+        assert!(adaptive(0.01, 2.0, 1.0).validate().is_err());
+
+        // An inverted policy set directly is reported by `validate` but must
+        // not bring the simulation down: dt_max wins.
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1.0, Vec3::X, Vec3::ZERO).unwrap());
+        let cfg = SimulationConfig { timestep: adaptive(0.01, 2.0, 1.0), collisions: CollisionMode::None, ..Default::default() };
+        let mut sim = Simulation::new(s, cfg);
+        assert_eq!(sim.choose_dt(), 1.0);
     }
 
     #[test]

@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize};
 pub enum ForceMethod {
     Direct,
     /// Octree with multipole-acceptance criterion `s/d < θ`.
-    BarnesHut { theta: f64 },
+    BarnesHut {
+        theta: f64,
+    },
 }
 
 impl Default for ForceMethod {

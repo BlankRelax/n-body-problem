@@ -251,14 +251,20 @@ impl Shell {
                     bail!("a body named '{name}' already exists");
                 }
                 let structure = self.structure_from_args(&kv)?;
-                let kind = kv.get("kind").map(|k| BodyKind::parse(k).ok_or_else(|| anyhow!("unknown kind '{k}'"))).transpose()?.unwrap_or_default();
+                let kind = kv
+                    .get("kind")
+                    .map(|k| BodyKind::parse(k).ok_or_else(|| anyhow!("unknown kind '{k}'")))
+                    .transpose()?
+                    .unwrap_or_default();
                 let position = kv.get("pos").map(|s| parse_vec3(s, "pos")).transpose()?.unwrap_or(Vec3::ZERO) * u.length;
                 let velocity = kv.get("vel").map(|s| parse_vec3(s, "vel")).transpose()?.unwrap_or(Vec3::ZERO) * u.velocity();
                 let id = self.sim.system.add(Body::new(name.clone(), structure, position, velocity).with_kind(kind));
                 if let Some(o) = kv.get("orbit") {
                     let parts: Vec<&str> = o.split(',').collect();
                     let around = self.body_id(parts[0]).map_err(|_| anyhow!("orbit: no body '{}'", parts[0]))?;
-                    let num = |i: usize, default: f64| -> Result<f64> { parts.get(i).map(|s| parse_f64(s, "orbit")).transpose().map(|v| v.unwrap_or(default)) };
+                    let num = |i: usize, default: f64| -> Result<f64> {
+                        parts.get(i).map(|s| parse_f64(s, "orbit")).transpose().map(|v| v.unwrap_or(default))
+                    };
                     let a = num(1, 1.0)? * u.length;
                     let el = Elements {
                         a,
@@ -372,7 +378,9 @@ impl Shell {
             }
             "dt" => {
                 let dt = parse_f64(args.first().ok_or_else(|| anyhow!("dt <value>"))?, "dt")? * u.time;
-                self.sim.set_timestep(TimestepPolicy::Fixed { dt });
+                let policy = TimestepPolicy::Fixed { dt };
+                policy.validate().map_err(|e| anyhow!(e))?;
+                self.sim.set_timestep(policy);
                 println!("fixed step {}", self.units.time(dt));
             }
             "adaptive" => {
@@ -380,11 +388,14 @@ impl Shell {
                 let eta = parse_f64(parts[0], "eta")?;
                 let dt_min = parts.get(1).map(|s| parse_f64(s, "dt_min")).transpose()?.unwrap_or(0.0) * u.time;
                 let dt_max = parts.get(2).map(|s| parse_f64(s, "dt_max")).transpose()?.unwrap_or(f64::INFINITY) * u.time;
-                self.sim.set_timestep(TimestepPolicy::Adaptive { eta, dt_min, dt_max });
+                let policy = TimestepPolicy::Adaptive { eta, dt_min, dt_max };
+                policy.validate().map_err(|e| anyhow!(e))?;
+                self.sim.set_timestep(policy);
                 println!("adaptive steps: eta = {eta}");
             }
             "integrator" => {
-                let k = IntegratorKind::parse(args.first().ok_or_else(|| anyhow!("integrator <kind>"))?).ok_or_else(|| anyhow!("unknown integrator"))?;
+                let k = IntegratorKind::parse(args.first().ok_or_else(|| anyhow!("integrator <kind>"))?)
+                    .ok_or_else(|| anyhow!("unknown integrator"))?;
                 self.sim.set_integrator(k);
                 println!("{}: {}", k, k.description());
             }
@@ -404,7 +415,9 @@ impl Shell {
                 let parts: Vec<&str> = spec.split(',').collect();
                 let f = match parts[0].to_ascii_lowercase().as_str() {
                     "direct" => ForceMethod::Direct,
-                    "bh" | "barnes_hut" | "tree" => ForceMethod::BarnesHut { theta: parts.get(1).map(|s| parse_f64(s, "theta")).transpose()?.unwrap_or(0.5) },
+                    "bh" | "barnes_hut" | "tree" => {
+                        ForceMethod::BarnesHut { theta: parts.get(1).map(|s| parse_f64(s, "theta")).transpose()?.unwrap_or(0.5) }
+                    }
                     _ => bail!("force direct|bh[,theta]"),
                 };
                 self.sim.set_force(f);
@@ -437,9 +450,21 @@ impl Shell {
                 let (flags, kv) = parse_kv(args);
                 let log = flags.iter().any(|f| f.eq_ignore_ascii_case("log"));
                 let template = self.projectile_from_args(&kv).or_else(|e| self.projectile.clone().ok_or(e))?;
-                let bs = parse_range(kv.get("b").ok_or_else(|| anyhow!("b=lo:hi:n"))?, log)?.into_iter().map(|b| b * u.length).collect::<Vec<_>>();
-                let vs = parse_range(kv.get("vinf").ok_or_else(|| anyhow!("vinf=lo:hi:n"))?, false)?.into_iter().map(|v| v * u.velocity()).collect::<Vec<_>>();
-                let max_time = kv.get("maxtime").map(|s| parse_f64(s, "maxtime")).transpose()?.map(|t| t * u.time).or(self.projectile_max_time).unwrap_or(100.0 * u.time);
+                let bs = parse_range(kv.get("b").ok_or_else(|| anyhow!("b=lo:hi:n"))?, log)?
+                    .into_iter()
+                    .map(|b| b * u.length)
+                    .collect::<Vec<_>>();
+                let vs = parse_range(kv.get("vinf").ok_or_else(|| anyhow!("vinf=lo:hi:n"))?, false)?
+                    .into_iter()
+                    .map(|v| v * u.velocity())
+                    .collect::<Vec<_>>();
+                let max_time = kv
+                    .get("maxtime")
+                    .map(|s| parse_f64(s, "maxtime"))
+                    .transpose()?
+                    .map(|t| t * u.time)
+                    .or(self.projectile_max_time)
+                    .unwrap_or(100.0 * u.time);
                 let result = self.run_sweep(&template, &bs, &vs, max_time);
                 print!("{}", self.sweep_report(&result));
             }
@@ -517,7 +542,12 @@ impl Shell {
             if !self.quiet && duration * self.units.sys.time > 0.0 {
                 let d = self.sim.diagnostics();
                 let e = self.sim.conservation.record(&d);
-                progress_line(&format!("  t = {:<22} bodies = {:<4} ΔE/E = {:+.2e}   ", self.units.time(self.sim.system.time), d.bodies, e));
+                progress_line(&format!(
+                    "  t = {:<22} bodies = {:<4} ΔE/E = {:+.2e}   ",
+                    self.units.time(self.sim.system.time),
+                    d.bodies,
+                    e
+                ));
             }
         }
         if !self.quiet {

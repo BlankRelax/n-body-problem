@@ -395,7 +395,13 @@ pub fn lagrange_points(r1: Vec3, m1: f64, r2: Vec3, m2: f64, normal: Vec3) -> [V
     let y_hat = n.cross(x_hat);
     let [l1, l2, l3] = collinear_lagrange_points(mu);
     let (s, c) = (PI / 3.0).sin_cos();
-    [bary + x_hat * (l1 * a), bary + x_hat * (l2 * a), bary + x_hat * (l3 * a), r1 + (x_hat * c + y_hat * s) * a, r1 + (x_hat * c - y_hat * s) * a]
+    [
+        bary + x_hat * (l1 * a),
+        bary + x_hat * (l2 * a),
+        bary + x_hat * (l3 * a),
+        r1 + (x_hat * c + y_hat * s) * a,
+        r1 + (x_hat * c - y_hat * s) * a,
+    ]
 }
 
 /// Velocity of the point `p` when it rides rigidly with the pair
@@ -466,14 +472,7 @@ mod tests {
     #[test]
     fn general_elliptic_round_trip() {
         let mu = 1.327e20;
-        let el = Elements {
-            a: 2.3e11,
-            e: 0.37,
-            inclination: 0.42,
-            raan: 1.1,
-            arg_periapsis: 2.9,
-            true_anomaly: 4.0,
-        };
+        let el = Elements { a: 2.3e11, e: 0.37, inclination: 0.42, raan: 1.1, arg_periapsis: 2.9, true_anomaly: 4.0 };
         let (r, v) = state_from_elements(mu, &el).unwrap();
         let back = elements_from_state(mu, r, v).elements;
         assert_relative_eq!(back.a, el.a, max_relative = 1e-9);

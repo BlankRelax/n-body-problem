@@ -130,11 +130,7 @@ impl Hyperbola {
 
 fn approach_directions(direction: Vec3, offset: Option<Vec3>) -> Result<(Vec3, Vec3), ProjectileError> {
     let dir = direction.try_normalized().ok_or(ProjectileError::BadDirection)?;
-    let off = offset
-        .unwrap_or_else(|| Vec3::Z.cross(dir))
-        .reject_from_unit(dir)
-        .try_normalized()
-        .unwrap_or_else(|| dir.any_orthonormal());
+    let off = offset.unwrap_or_else(|| Vec3::Z.cross(dir)).reject_from_unit(dir).try_normalized().unwrap_or_else(|| dir.any_orthonormal());
     Ok((dir, off))
 }
 
@@ -355,12 +351,15 @@ impl Outcome {
 
     pub fn label(&self) -> String {
         match self {
-            Outcome::InFlight { phase } => format!("in flight ({})", match phase {
-                Phase::Approaching => "approaching",
-                Phase::Receding => "receding",
-                Phase::Interacting => "interacting",
-                Phase::Encounter => "close encounter",
-            }),
+            Outcome::InFlight { phase } => format!(
+                "in flight ({})",
+                match phase {
+                    Phase::Approaching => "approaching",
+                    Phase::Receding => "receding",
+                    Phase::Interacting => "interacting",
+                    Phase::Encounter => "close encounter",
+                }
+            ),
             Outcome::Captured { orbits, elements } => format!(
                 "CAPTURED: bound orbit a={:.4e} m, e={:.3}, period={:.4e} s ({} full orbits so far)",
                 elements.elements.a,
@@ -561,7 +560,13 @@ impl ProjectileTracker {
         // its barycentric radial motion is meaningless, so verdicts and
         // periapsis/apoapsis counting are suspended until it is clear again.
         self.encounter_with = None;
-        if let Some(primary) = system.bodies().iter().enumerate().filter(|(j, _)| *j != idx).max_by(|a, b| a.1.mass().partial_cmp(&b.1.mass()).unwrap_or(std::cmp::Ordering::Equal)) {
+        if let Some(primary) = system
+            .bodies()
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != idx)
+            .max_by(|a, b| a.1.mass().partial_cmp(&b.1.mass()).unwrap_or(std::cmp::Ordering::Equal))
+        {
             let (pj, p) = primary;
             for (j, b) in system.bodies().iter().enumerate() {
                 if j == idx || j == pj || b.mass() <= 0.0 {
@@ -581,7 +586,13 @@ impl ProjectileTracker {
         }
 
         let radial = r.dot(v);
-        let sign: i8 = if radial > 0.0 { 1 } else if radial < 0.0 { -1 } else { 0 };
+        let sign: i8 = if radial > 0.0 {
+            1
+        } else if radial < 0.0 {
+            -1
+        } else {
+            0
+        };
         if sign != 0 {
             if self.last_radial_sign < 0 && sign > 0 {
                 self.periapsis_passages += 1;
