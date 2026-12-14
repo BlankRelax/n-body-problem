@@ -245,6 +245,8 @@ pub struct App {
     fixed_dt: f64,
     adaptive: bool,
     eta: f64,
+    /// Floor of adaptive steps from the scenario, seconds (kept when dt or η is edited).
+    dt_min: f64,
 
     preset_index: usize,
     show_bodies: bool,
@@ -336,6 +338,7 @@ impl App {
             fixed_dt: 1.0,
             adaptive: false,
             eta: 0.01,
+            dt_min: 0.0,
             preset_index: 0,
             show_bodies: true,
             show_projectile: true,
@@ -365,11 +368,13 @@ impl App {
                     TimestepPolicy::Fixed { dt } => {
                         self.fixed_dt = dt / self.units.time;
                         self.adaptive = false;
+                        self.dt_min = 0.0;
                     }
-                    TimestepPolicy::Adaptive { eta, dt_max, .. } => {
+                    TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
                         self.fixed_dt = if dt_max.is_finite() { dt_max / self.units.time } else { 1.0 };
                         self.adaptive = true;
                         self.eta = eta;
+                        self.dt_min = dt_min;
                     }
                 }
                 let duration = built.duration.unwrap_or(10.0 * self.units.time);
@@ -568,7 +573,8 @@ impl App {
 
     fn apply_timestep(&mut self) {
         let policy = if self.adaptive {
-            TimestepPolicy::Adaptive { eta: self.eta, dt_min: 0.0, dt_max: self.fixed_dt * self.units.time }
+            let dt_max = self.fixed_dt * self.units.time;
+            TimestepPolicy::Adaptive { eta: self.eta, dt_min: self.dt_min.min(dt_max), dt_max }
         } else {
             TimestepPolicy::Fixed { dt: self.fixed_dt * self.units.time }
         };
@@ -910,9 +916,14 @@ impl App {
             });
             ui.end_row();
         });
-        {
+        let rename = rename && !self.edit_name.trim().is_empty() && self.edit_name.trim() != body.name;
+        // Borrow the body mutably only when something was edited: `get_mut`
+        // marks the system as modified, which throws away the integrator's
+        // cached accelerations, so doing it on every frame a body is merely
+        // selected would cost a force evaluation per frame.
+        if rename || mass_changed || radius_changed || material_changed || new_kind != body.kind || pos_changed || vel_changed {
             let b = self.sim.system.get_mut(id).unwrap();
-            if rename && !self.edit_name.trim().is_empty() {
+            if rename {
                 b.name = self.edit_name.trim().to_string();
                 changed = true;
             }
@@ -1608,14 +1619,21 @@ impl App {
             self.aim = None;
         }
 
-        // Trails (stored inertially, or in the co-rotating frame they were recorded in).
-        if self.show_trails {
-            let frame = self.frame();
+        // Trails (stored inertially, or in the co-rotating frame they were
+        // recorded in). Use that frame, not the current view's: the two differ
+        // between toggling the co-rotating view (or picking another pair) and
+        // the next trail sample, which never comes while paused.
+        let trail_frame = self.trail_frame.map(|(p, s)| Some(Frame::new(self.sim.system.get(p)?, self.sim.system.get(s)?)));
+        if self.show_trails && !matches!(trail_frame, Some(None)) {
+            let frame = trail_frame.flatten();
             for (id, trail) in &self.trails {
                 if trail.len() < 2 {
                     continue;
                 }
-                let colour = self.sim.system.get(*id).map(|b| b.colour()).unwrap_or([120, 120, 120]);
+                // A body deleted, merged away or removed as a projectile while
+                // paused leaves no trail behind.
+                let Some(body) = self.sim.system.get(*id) else { continue };
+                let colour = body.colour();
                 let pts: Vec<Pos2> = trail.iter().map(|p| self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0).collect();
                 let c = c32(colour);
                 painter.add(egui::Shape::line(pts, Stroke::new(1.0f32, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110))));
@@ -1909,5 +1927,46 @@ mod web {
             agent.set_attribute("aria-label", "Keyboard input for the N-body simulation")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Editing dt or η in the top bar rebuilds the adaptive policy; it must
+    /// keep the scenario's floor on the step instead of resetting it to zero.
+    #[test]
+    fn timestep_edits_keep_the_scenario_dt_min() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("pythagorean").expect("preset"), "Pythagorean".into());
+        let TimestepPolicy::Adaptive { dt_min, .. } = app.sim.config().timestep else { panic!("pythagorean is adaptive") };
+        assert!(dt_min > 0.0);
+        app.eta *= 0.5;
+        app.apply_timestep();
+        let TimestepPolicy::Adaptive { dt_min: after, dt_max, .. } = app.sim.config().timestep else { panic!("still adaptive") };
+        assert_eq!(after, dt_min);
+        assert_eq!(dt_max, app.fixed_dt * app.units.time);
+        // A cap below the floor lowers the floor with it, keeping the policy valid.
+        app.fixed_dt = 1e-3 * dt_min / app.units.time;
+        app.apply_timestep();
+        assert!(app.sim.config().timestep.validate().is_ok());
+    }
+
+    /// Showing the editor of a selected body must not mark the system as
+    /// modified (that would discard the integrator's force cache every frame).
+    #[test]
+    fn body_editor_leaves_an_unedited_system_alone() {
+        let mut app = App::new();
+        app.selected = app.sim.system.find("Earth").map(|b| b.id());
+        assert!(app.selected.is_some());
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let before = app.sim.system.generation();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            });
+            assert_eq!(app.sim.system.generation(), before);
+        }
     }
 }
