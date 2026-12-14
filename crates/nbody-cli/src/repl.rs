@@ -372,7 +372,9 @@ impl Shell {
             }
             "dt" => {
                 let dt = parse_f64(args.first().ok_or_else(|| anyhow!("dt <value>"))?, "dt")? * u.time;
-                self.sim.set_timestep(TimestepPolicy::Fixed { dt });
+                let policy = TimestepPolicy::Fixed { dt };
+                policy.validate().map_err(|e| anyhow!(e))?;
+                self.sim.set_timestep(policy);
                 println!("fixed step {}", self.units.time(dt));
             }
             "adaptive" => {
@@ -380,7 +382,9 @@ impl Shell {
                 let eta = parse_f64(parts[0], "eta")?;
                 let dt_min = parts.get(1).map(|s| parse_f64(s, "dt_min")).transpose()?.unwrap_or(0.0) * u.time;
                 let dt_max = parts.get(2).map(|s| parse_f64(s, "dt_max")).transpose()?.unwrap_or(f64::INFINITY) * u.time;
-                self.sim.set_timestep(TimestepPolicy::Adaptive { eta, dt_min, dt_max });
+                let policy = TimestepPolicy::Adaptive { eta, dt_min, dt_max };
+                policy.validate().map_err(|e| anyhow!(e))?;
+                self.sim.set_timestep(policy);
                 println!("adaptive steps: eta = {eta}");
             }
             "integrator" => {

@@ -250,7 +250,9 @@ fn cmd_run(
     let (mut shell, sc) = open(scenario)?;
     let u = shell.units.clone();
     if let Some(dt) = dt {
-        shell.sim.set_timestep(TimestepPolicy::Fixed { dt: dt * u.sys.time });
+        let policy = TimestepPolicy::Fixed { dt: dt * u.sys.time };
+        policy.validate().map_err(|e| anyhow!("--dt: {e}"))?;
+        shell.sim.set_timestep(policy);
     }
     if let Some(i) = integrator {
         shell.sim.set_integrator(IntegratorKind::parse(&i).ok_or_else(|| anyhow!("unknown integrator '{i}'"))?);

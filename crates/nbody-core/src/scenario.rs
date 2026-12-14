@@ -75,6 +75,8 @@ pub enum ScenarioError {
     Force(String),
     #[error("projectile: {0}")]
     Projectile(String),
+    #[error("simulation: {0}")]
+    Simulation(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -405,6 +407,7 @@ impl Scenario {
             };
             TimestepPolicy::Fixed { dt }
         };
+        timestep.validate().map_err(ScenarioError::Simulation)?;
         let config = SimulationConfig {
             integrator: self.simulation.integrator,
             timestep,
@@ -607,5 +610,9 @@ mass = 1
         assert!(e.to_string().contains("nobody"), "{e}");
         let e = Scenario::from_toml("[units]\nlength = \"cubit\"").unwrap().build().unwrap_err();
         assert!(e.to_string().contains("cubit"));
+        // An inverted adaptive range is reported instead of panicking later.
+        let text = "[simulation.adaptive]\neta = 0.01\ndt_min = 1.0\ndt_max = 0.1\n";
+        let e = Scenario::from_toml(text).unwrap().build().unwrap_err();
+        assert!(e.to_string().contains("dt_min"), "{e}");
     }
 }

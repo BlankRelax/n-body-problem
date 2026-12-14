@@ -63,6 +63,15 @@ projectile mode it is far better than a fixed step that is either wasteful
 far away or unresolved at periapsis. The tests confirm the energy error of
 such runs stays at the 1e-8 level over a 120-year rogue-planet encounter.
 
+The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
+falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
+head-on encounter with `dt_min = 0` the formula can otherwise ask for steps
+smaller than the spacing of floating-point numbers around the current time,
+so that `t + Δt == t` and the bodies move while the clock stands still.
+Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
+reject non-positive steps and `dt_min > dt_max` with an error
+(`TimestepPolicy::validate`).
+
 ## 3. Barnes–Hut tree (`force/barnes_hut.rs`)
 
 An octree is rebuilt at every force evaluation. Each node stores its total
