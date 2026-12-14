@@ -2,6 +2,7 @@
 //! time-step policy and the collision handling, and keeps the bookkeeping
 //! (energy error, collision log, projectile trackers) up to date.
 
+use crate::body::BodyId;
 use crate::collision::{self, CollisionEvent, CollisionMode};
 use crate::diagnostics::{ConservationTracker, Diagnostics};
 use crate::force::{self, ForceMethod};
@@ -9,7 +10,6 @@ use crate::integrator::{Integrator, IntegratorKind, State};
 use crate::projectile::{Outcome, ProjectileError, ProjectileSpec, ProjectileTracker};
 use crate::system::NBodySystem;
 use crate::vector::Vec3;
-use crate::body::BodyId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -52,7 +52,9 @@ impl TimestepPolicy {
             TimestepPolicy::Adaptive { dt_min, dt_max, .. } if !(dt_min == 0.0 || positive(dt_min)) || dt_max.is_nan() || dt_max <= 0.0 => {
                 Err(format!("adaptive steps need 0 <= dt_min and 0 < dt_max, got dt_min = {dt_min}, dt_max = {dt_max}"))
             }
-            TimestepPolicy::Adaptive { dt_min, dt_max, .. } if dt_min > dt_max => Err(format!("adaptive dt_min ({dt_min}) exceeds dt_max ({dt_max})")),
+            TimestepPolicy::Adaptive { dt_min, dt_max, .. } if dt_min > dt_max => {
+                Err(format!("adaptive dt_min ({dt_min}) exceeds dt_max ({dt_max})"))
+            }
             TimestepPolicy::Adaptive { .. } => Ok(()),
         }
     }
@@ -339,7 +341,8 @@ mod tests {
 
     fn sun_earth() -> NBodySystem {
         let mut s = NBodySystem::si();
-        let sun = s.add(Body::uniform("Sun", Material::Plasma, M_SUN, Vec3::ZERO, Vec3::ZERO).unwrap().with_kind(crate::body::BodyKind::Star));
+        let sun =
+            s.add(Body::uniform("Sun", Material::Plasma, M_SUN, Vec3::ZERO, Vec3::ZERO).unwrap().with_kind(crate::body::BodyKind::Star));
         let earth = s.add(Body::uniform("Earth", Material::Rock, M_EARTH, Vec3::new(AU, 0.0, 0.0), Vec3::ZERO).unwrap());
         s.set_circular_orbit(earth, sun, Vec3::Z).unwrap();
         s.move_to_barycentre();

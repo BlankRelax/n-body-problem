@@ -81,7 +81,11 @@ fn sig(x: f64) -> String {
 /// Orbit normal of a pair (their relative angular momentum), or +z.
 fn pair_normal(p: &Body, s: &Body) -> Vec3 {
     let h = (s.position - p.position).cross(s.velocity - p.velocity);
-    if h.norm_sq() > 0.0 { h } else { Vec3::Z }
+    if h.norm_sq() > 0.0 {
+        h
+    } else {
+        Vec3::Z
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -613,41 +617,40 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let names = presets::names();
             let mut chosen = self.preset_index;
-            egui::ComboBox::from_id_salt("preset")
-                .selected_text(names[self.preset_index].0)
-                .width(190.0)
-                .show_ui(ui, |ui| {
-                    for (group, members) in presets::groups() {
-                        ui.add_enabled(false, egui::Label::new(egui::RichText::new(*group).small().strong()));
-                        for m in members.iter() {
-                            if let Some(i) = names.iter().position(|(n, _)| n == m) {
-                                ui.selectable_value(&mut chosen, i, *m).on_hover_text(names[i].1);
-                            }
+            egui::ComboBox::from_id_salt("preset").selected_text(names[self.preset_index].0).width(190.0).show_ui(ui, |ui| {
+                for (group, members) in presets::groups() {
+                    ui.add_enabled(false, egui::Label::new(egui::RichText::new(*group).small().strong()));
+                    for m in members.iter() {
+                        if let Some(i) = names.iter().position(|(n, _)| n == m) {
+                            ui.selectable_value(&mut chosen, i, *m).on_hover_text(names[i].1);
                         }
                     }
-                });
+                }
+            });
             if chosen != self.preset_index {
                 self.preset_index = chosen;
                 self.load_preset();
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-            ui.add(egui::TextEdit::singleline(&mut self.file_path).desired_width(160.0));
-            if ui.button("Open file").clicked() {
-                match Scenario::load(&self.file_path) {
-                    Ok(sc) => {
-                        let name = if sc.name.is_empty() { self.file_path.clone() } else { sc.name.clone() };
-                        self.load_scenario(sc, name);
+                ui.add(egui::TextEdit::singleline(&mut self.file_path).desired_width(160.0));
+                if ui.button("Open file").clicked() {
+                    match Scenario::load(&self.file_path) {
+                        Ok(sc) => {
+                            let name = if sc.name.is_empty() { self.file_path.clone() } else { sc.name.clone() };
+                            self.load_scenario(sc, name);
+                        }
+                        Err(e) => self.error = Some(e.to_string()),
                     }
-                    Err(e) => self.error = Some(e.to_string()),
                 }
-            }
-            if ui.button("Save file").clicked() {
-                match Scenario::snapshot(&self.sim.system, self.sim.config(), &self.unit_spec, &self.scenario_name).and_then(|s| s.save(&self.file_path)) {
-                    Ok(()) => self.log_line(format!("saved {}", self.file_path)),
-                    Err(e) => self.error = Some(e.to_string()),
+                if ui.button("Save file").clicked() {
+                    match Scenario::snapshot(&self.sim.system, self.sim.config(), &self.unit_spec, &self.scenario_name)
+                        .and_then(|s| s.save(&self.file_path))
+                    {
+                        Ok(()) => self.log_line(format!("saved {}", self.file_path)),
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
                 }
-            }
             }
             ui.separator();
             if ui.button(if self.running { "⏸ Pause (space)" } else { "▶ Run (space)" }).clicked() {
@@ -662,11 +665,7 @@ impl App {
             }
             ui.separator();
             ui.label("speed");
-            ui.add(
-                egui::Slider::new(&mut self.time_scale, 1e-4..=1e5)
-                    .logarithmic(true)
-                    .suffix(format!(" {}/s", self.unit_spec.time)),
-            );
+            ui.add(egui::Slider::new(&mut self.time_scale, 1e-4..=1e5).logarithmic(true).suffix(format!(" {}/s", self.unit_spec.time)));
             ui.separator();
             let mut integ = self.sim.config().integrator;
             egui::ComboBox::from_id_salt("integrator").selected_text(integ.name()).show_ui(ui, |ui| {
@@ -689,8 +688,12 @@ impl App {
             ui.separator();
             ui.label(format!("dt [{}]", self.unit_spec.time));
             let changed = drag(ui, &mut self.fixed_dt, 1e-12).changed();
-            let toggled = ui.checkbox(&mut self.adaptive, "adaptive").on_hover_text("dt = η · (shortest two-body dynamical time), capped at the value on the left").changed();
-            let eta_changed = self.adaptive && ui.add(egui::DragValue::new(&mut self.eta).speed(0.001).range(1e-4..=1.0).prefix("η = ")).changed();
+            let toggled = ui
+                .checkbox(&mut self.adaptive, "adaptive")
+                .on_hover_text("dt = η · (shortest two-body dynamical time), capped at the value on the left")
+                .changed();
+            let eta_changed =
+                self.adaptive && ui.add(egui::DragValue::new(&mut self.eta).speed(0.001).range(1e-4..=1.0).prefix("η = ")).changed();
             if (changed || toggled || eta_changed) && self.fixed_dt > 0.0 {
                 self.apply_timestep();
             }
@@ -763,7 +766,12 @@ impl App {
         let before = current.clone();
         egui::ComboBox::from_id_salt(id).selected_text(current.name().to_string()).show_ui(ui, |ui| {
             for m in Material::BUILTIN.iter() {
-                ui.selectable_value(current, m.clone(), m.name()).on_hover_text(format!("{} ({} kg/m³, e = {:.2})", m.description(), m.density(), m.restitution()));
+                ui.selectable_value(current, m.clone(), m.name()).on_hover_text(format!(
+                    "{} ({} kg/m³, e = {:.2})",
+                    m.description(),
+                    m.density(),
+                    m.restitution()
+                ));
             }
         });
         *current != before
@@ -772,7 +780,16 @@ impl App {
     fn kind_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, current: &mut BodyKind) -> bool {
         let before = *current;
         egui::ComboBox::from_id_salt(id).selected_text(current.name()).show_ui(ui, |ui| {
-            for k in [BodyKind::Star, BodyKind::Planet, BodyKind::Moon, BodyKind::Asteroid, BodyKind::Comet, BodyKind::Projectile, BodyKind::Remnant, BodyKind::Particle] {
+            for k in [
+                BodyKind::Star,
+                BodyKind::Planet,
+                BodyKind::Moon,
+                BodyKind::Asteroid,
+                BodyKind::Comet,
+                BodyKind::Projectile,
+                BodyKind::Remnant,
+                BodyKind::Particle,
+            ] {
                 ui.selectable_value(current, k, k.name());
             }
         });
@@ -823,7 +840,8 @@ impl App {
         if let Some((p, s)) = self.lagrange_pair().map(|(p, s)| (p.clone(), s.clone())) {
             let mu = s.mass() / (p.mass() + s.mass());
             let a = s.position.distance(p.position);
-            let el = orbit::elements_from_state(self.sim.system.g * (p.mass() + s.mass()), s.position - p.position, s.velocity - p.velocity);
+            let el =
+                orbit::elements_from_state(self.sim.system.g * (p.mass() + s.mass()), s.position - p.position, s.velocity - p.velocity);
             let [l1, l2, l3] = orbit::collinear_lagrange_points(mu);
             ui.small(format!(
                 "μ = m₂/(m₁+m₂) = {:.5}: L4/L5 {}; L1 is {} from {} towards {}, L2 {} beyond it, L3 {} beyond {}.",
@@ -841,7 +859,8 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.show_lagrange, "draw L1-L5");
-                ui.checkbox(&mut self.corotate, "co-rotating view").on_hover_text("the view turns with the pair; trails are drawn in that frame too");
+                ui.checkbox(&mut self.corotate, "co-rotating view")
+                    .on_hover_text("the view turns with the pair; trails are drawn in that frame too");
             });
             if let Some(id) = self.selected {
                 if id != p.id() && id != s.id() {
@@ -880,7 +899,8 @@ impl App {
         let mut new_kind = body.kind;
         let mut pos = [body.position.x / u_len, body.position.y / u_len, body.position.z / u_len];
         let mut vel = [body.velocity.x / u_vel, body.velocity.y / u_vel, body.velocity.z / u_vel];
-        let (mut mass_changed, mut radius_changed, mut material_changed, mut pos_changed, mut vel_changed, mut rename) = (false, false, false, false, false, false);
+        let (mut mass_changed, mut radius_changed, mut material_changed, mut pos_changed, mut vel_changed, mut rename) =
+            (false, false, false, false, false, false);
         egui::Grid::new(("edit", id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("name");
             if ui.text_edit_singleline(&mut self.edit_name).lost_focus() {
@@ -888,7 +908,8 @@ impl App {
             }
             ui.end_row();
             ui.label(format!("mass [{}]", self.unit_spec.mass));
-            mass_changed = drag(ui, &mut new_mass, 1e-30).on_hover_text("homologous rescaling: densities fixed, radius ∝ M^(1/3)").changed();
+            mass_changed =
+                drag(ui, &mut new_mass, 1e-30).on_hover_text("homologous rescaling: densities fixed, radius ∝ M^(1/3)").changed();
             ui.end_row();
             ui.label(format!("radius [{}]", self.unit_spec.length));
             radius_changed = drag(ui, &mut new_radius, 1e-30).on_hover_text("homologous rescaling: densities fixed, mass ∝ R³").changed();
@@ -968,7 +989,13 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 5.0, c32(l.material.colour()));
-                    ui.label(format!("r ≤ {}  {}  {:.0} kg/m³  {:.1}% of mass", self.fmt_len(l.outer_radius), l.material.name(), l.material.density(), 100.0 * m / total));
+                    ui.label(format!(
+                        "r ≤ {}  {}  {:.0} kg/m³  {:.1}% of mass",
+                        self.fmt_len(l.outer_radius),
+                        l.material.name(),
+                        l.material.density(),
+                        100.0 * m / total
+                    ));
                 });
                 inner = l.outer_radius;
             }
@@ -1022,7 +1049,11 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("park at");
                     for k in 0..5 {
-                        if ui.small_button(format!("L{}", k + 1)).on_hover_text("move to this Lagrange point of the pair chosen under 'Lagrange points', co-rotating with it").clicked() {
+                        if ui
+                            .small_button(format!("L{}", k + 1))
+                            .on_hover_text("move to this Lagrange point of the pair chosen under 'Lagrange points', co-rotating with it")
+                            .clicked()
+                        {
                             self.park_at_lagrange(id, k);
                         }
                     }
@@ -1037,7 +1068,13 @@ impl App {
                     let hill = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), b.mass(), p.mass());
                     let roche = orbit::roche_limit_rigid(p.radius(), p.mean_density(), b.mean_density());
                     let txt = if el.is_bound() {
-                        format!("a = {}, e = {:.4}, i = {:.2}°, T = {}", self.fmt_len(el.elements.a), el.elements.e, el.elements.inclination.to_degrees(), self.fmt_time(el.period.unwrap_or(f64::NAN)))
+                        format!(
+                            "a = {}, e = {:.4}, i = {:.2}°, T = {}",
+                            self.fmt_len(el.elements.a),
+                            el.elements.e,
+                            el.elements.inclination.to_degrees(),
+                            self.fmt_time(el.period.unwrap_or(f64::NAN))
+                        )
                     } else {
                         format!("unbound: e = {:.3}, v∞ = {}", el.elements.e, self.fmt_speed(el.v_infinity.unwrap_or(0.0)))
                     };
@@ -1134,7 +1171,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("or add at");
                 for k in 0..5 {
-                    if ui.small_button(format!("L{}", k + 1)).on_hover_text("add it parked at this Lagrange point of the chosen pair").clicked() {
+                    if ui
+                        .small_button(format!("L{}", k + 1))
+                        .on_hover_text("add it parked at this Lagrange point of the chosen pair")
+                        .clicked()
+                    {
                         match self.build_new_body() {
                             Ok(id) => {
                                 self.selected = Some(id);
@@ -1157,19 +1198,31 @@ impl App {
                 Some(core) => structure::fit_two_layer(core.clone(), self.new_material.clone(), mass, r),
                 None => {
                     let density = mass / structure::sphere_volume(r);
-                    SphericalStructure::uniform_with_radius(Material::custom(self.new_material.name(), density, self.new_material.restitution()), r)
+                    SphericalStructure::uniform_with_radius(
+                        Material::custom(self.new_material.name(), density, self.new_material.restitution()),
+                        r,
+                    )
                 }
             }
         } else {
             SphericalStructure::uniform_with_mass(self.new_material.clone(), mass)
         }
         .map_err(|e| e.to_string())?;
-        let name = if self.new_name.trim().is_empty() { format!("body{}", self.sim.system.len() + 1) } else { self.new_name.trim().to_string() };
-        let mut body = Body::new(name, structure, Vec3::from(self.new_pos) * u.length, Vec3::from(self.new_vel) * u.velocity()).with_kind(self.new_kind);
+        let name =
+            if self.new_name.trim().is_empty() { format!("body{}", self.sim.system.len() + 1) } else { self.new_name.trim().to_string() };
+        let mut body = Body::new(name, structure, Vec3::from(self.new_pos) * u.length, Vec3::from(self.new_vel) * u.velocity())
+            .with_kind(self.new_kind);
         if let Some(around) = self.new_around {
             let primary = self.sim.system.get(around).ok_or("orbit target no longer exists")?.clone();
             let mu = self.sim.system.g * (primary.mass() + body.mass());
-            let el = Elements { a: self.new_a * u.length, e: self.new_e, inclination: self.new_i.to_radians(), raan: 0.0, arg_periapsis: 0.0, true_anomaly: 0.0 };
+            let el = Elements {
+                a: self.new_a * u.length,
+                e: self.new_e,
+                inclination: self.new_i.to_radians(),
+                raan: 0.0,
+                arg_periapsis: 0.0,
+                true_anomaly: 0.0,
+            };
             let (r, v) = orbit::state_from_elements(mu, &el).map_err(|e| e.to_string())?;
             body.position = primary.position + r;
             body.velocity = primary.velocity + v;
@@ -1241,7 +1294,9 @@ impl App {
         ui.checkbox(&mut self.aim_mode, "🎯 aim by clicking on the view")
             .on_hover_text("click: put the launch point there · drag: aim and fire, the length of the drag sets the speed (100 px = escape speed) · shift-drag: pan");
         if self.aim_mode && self.spawn.is_none() {
-            ui.small("Click on the view where the projectile should appear, or drag from there to aim and fire in one go. Hold shift to pan.");
+            ui.small(
+                "Click on the view where the projectile should appear, or drag from there to aim and fire in one go. Hold shift to pan.",
+            );
         }
         let from_point = self.spawn.is_some();
         if let Some(sp) = self.spawn {
@@ -1277,7 +1332,8 @@ impl App {
             Self::material_combo(ui, "pmat", &mut self.p_material);
             ui.end_row();
             ui.label(if from_point { "heading [°]" } else { "approach direction [°]" });
-            ui.add(egui::DragValue::new(&mut self.p_angle).speed(1.0)).on_hover_text("direction of the velocity, in the x-y plane, anticlockwise from +x");
+            ui.add(egui::DragValue::new(&mut self.p_angle).speed(1.0))
+                .on_hover_text("direction of the velocity, in the x-y plane, anticlockwise from +x");
             ui.end_row();
             if !from_point {
                 ui.label("pass on the");
@@ -1302,7 +1358,12 @@ impl App {
                 let el = orbit::elements_from_state(mu, r, v);
                 let v_esc = self.reference_speed(sp);
                 let txt = if el.is_bound() {
-                    format!("bound: a = {}, e = {:.3}, period {}", self.fmt_len(el.elements.a), el.elements.e, self.fmt_time(el.period.unwrap_or(f64::NAN)))
+                    format!(
+                        "bound: a = {}, e = {:.3}, period {}",
+                        self.fmt_len(el.elements.a),
+                        el.elements.e,
+                        self.fmt_time(el.period.unwrap_or(f64::NAN))
+                    )
                 } else {
                     format!("unbound: v∞ = {}, periapsis {}", self.fmt_speed(el.v_infinity.unwrap_or(0.0)), self.fmt_len(el.periapsis))
                 };
@@ -1327,7 +1388,12 @@ impl App {
                             Ok(id) => {
                                 self.selected = Some(id);
                                 self.running = true;
-                                self.log_line(format!("launched {} (v∞ = {}, b = {})", spec.name, self.fmt_speed(spec.v_infinity), self.fmt_len(spec.impact_parameter)));
+                                self.log_line(format!(
+                                    "launched {} (v∞ = {}, b = {})",
+                                    spec.name,
+                                    self.fmt_speed(spec.v_infinity),
+                                    self.fmt_len(spec.impact_parameter)
+                                ));
                                 self.fit_view();
                             }
                             Err(e) => self.error = Some(e.to_string()),
@@ -1365,13 +1431,30 @@ impl App {
             ui.label(egui::RichText::new(format!("{}: {label}", t.name)).strong().color(colour).size(16.0));
             match &t.outcome {
                 Outcome::Captured { orbits, elements } => {
-                    ui.label(format!("a = {}, e = {:.4}, period {}, {} full orbits so far", self.fmt_len(elements.elements.a), elements.elements.e, self.fmt_time(elements.period.unwrap_or(f64::NAN)), orbits));
+                    ui.label(format!(
+                        "a = {}, e = {:.4}, period {}, {} full orbits so far",
+                        self.fmt_len(elements.elements.a),
+                        elements.elements.e,
+                        self.fmt_time(elements.period.unwrap_or(f64::NAN)),
+                        orbits
+                    ));
                 }
                 Outcome::Ejected { v_infinity_out, deflection, specific_energy_change } => {
                     if t.launched {
-                        ui.label(format!("leaves at v∞ = {}, turned {:.1}° from its launch heading, Δε = {:+.3e} J/kg", self.fmt_speed(*v_infinity_out), deflection.to_degrees(), specific_energy_change));
+                        ui.label(format!(
+                            "leaves at v∞ = {}, turned {:.1}° from its launch heading, Δε = {:+.3e} J/kg",
+                            self.fmt_speed(*v_infinity_out),
+                            deflection.to_degrees(),
+                            specific_energy_change
+                        ));
                     } else {
-                        ui.label(format!("leaves at v∞ = {} (arrived at {}), deflected {:.1}°, Δε = {:+.3e} J/kg", self.fmt_speed(*v_infinity_out), self.fmt_speed(t.incoming_v_infinity), deflection.to_degrees(), specific_energy_change));
+                        ui.label(format!(
+                            "leaves at v∞ = {} (arrived at {}), deflected {:.1}°, Δε = {:+.3e} J/kg",
+                            self.fmt_speed(*v_infinity_out),
+                            self.fmt_speed(t.incoming_v_infinity),
+                            deflection.to_degrees(),
+                            specific_energy_change
+                        ));
                     }
                 }
                 Outcome::Merged { into, time } => {
@@ -1379,13 +1462,23 @@ impl App {
                 }
                 _ => {}
             }
-            ui.small(format!("closest approach to barycentre {} at t = {}", self.fmt_len(t.closest_approach), self.fmt_time(t.closest_approach_time)));
+            ui.small(format!(
+                "closest approach to barycentre {} at t = {}",
+                self.fmt_len(t.closest_approach),
+                self.fmt_time(t.closest_approach_time)
+            ));
             if let Some((name, gap)) = &t.closest_body {
                 ui.small(format!("closest surface gap {} to {name}", self.fmt_len(*gap)));
             }
-            ui.small(format!("specific energy {:+.3e} J/kg (was {:+.3e}); periapsis passages {}, apoapsis passages {}", t.specific_energy, t.initial_specific_energy, t.periapsis_passages, t.apoapsis_passages));
+            ui.small(format!(
+                "specific energy {:+.3e} J/kg (was {:+.3e}); periapsis passages {}, apoapsis passages {}",
+                t.specific_energy, t.initial_specific_energy, t.periapsis_passages, t.apoapsis_passages
+            ));
             if !t.displaced.is_empty() {
-                ui.label(egui::RichText::new(format!("unbound by the encounter: {}", t.displaced.join(", "))).color(Color32::from_rgb(240, 120, 120)));
+                ui.label(
+                    egui::RichText::new(format!("unbound by the encounter: {}", t.displaced.join(", ")))
+                        .color(Color32::from_rgb(240, 120, 120)),
+                );
             }
             if !t.absorbed.is_empty() {
                 ui.small(format!("absorbed: {}", t.absorbed.join(", ")));
@@ -1445,14 +1538,22 @@ impl App {
         let u = self.units;
         let n = self.sweep_n.max(1);
         let nv = self.sweep_nv.max(1);
-        let bs: Vec<f64> = (0..n).map(|k| (self.sweep_b[0] + (self.sweep_b[1] - self.sweep_b[0]) * k as f64 / (n.max(2) - 1) as f64) * u.length).collect();
-        let vs: Vec<f64> = (0..nv).map(|k| (self.sweep_v[0] + (self.sweep_v[1] - self.sweep_v[0]) * k as f64 / (nv.max(2) - 1) as f64) * u.velocity()).collect();
+        let bs: Vec<f64> =
+            (0..n).map(|k| (self.sweep_b[0] + (self.sweep_b[1] - self.sweep_b[0]) * k as f64 / (n.max(2) - 1) as f64) * u.length).collect();
+        let vs: Vec<f64> = (0..nv)
+            .map(|k| (self.sweep_v[0] + (self.sweep_v[1] - self.sweep_v[0]) * k as f64 / (nv.max(2) - 1) as f64) * u.velocity())
+            .collect();
         let r = projectile::sweep(&self.sim.system, self.sim.config(), &template, &bs, &vs, self.p_max_time * u.time, None);
         let fr = r.cross_section_fractions();
         let mut out = format!("b from {} to {} ({} values)\n", sig(bs[0] / u.length), sig(bs[n - 1] / u.length), n);
         for (iv, row) in r.grid.iter().enumerate() {
             let line: String = row.iter().map(|c| c.symbol()).collect();
-            out.push_str(&format!("v∞={:>8} | {line} | capture {:>4.0}%  merge {:>4.0}%\n", sig(vs[iv] / u.velocity()), 100.0 * fr[iv][0], 100.0 * fr[iv][2]));
+            out.push_str(&format!(
+                "v∞={:>8} | {line} | capture {:>4.0}%  merge {:>4.0}%\n",
+                sig(vs[iv] / u.velocity()),
+                100.0 * fr[iv][0],
+                100.0 * fr[iv][2]
+            ));
         }
         self.sweep_result = out;
     }
@@ -1469,11 +1570,24 @@ impl App {
             ui.separator();
             ui.label(format!("E = {:+.4e} J, 2K/|U| = {:.3}", d.total, d.virial_ratio));
             ui.separator();
-            let colour = if e.abs() < 1e-6 { Color32::from_rgb(90, 220, 120) } else if e.abs() < 1e-3 { Color32::from_rgb(240, 200, 60) } else { Color32::from_rgb(230, 80, 80) };
+            let colour = if e.abs() < 1e-6 {
+                Color32::from_rgb(90, 220, 120)
+            } else if e.abs() < 1e-3 {
+                Color32::from_rgb(240, 200, 60)
+            } else {
+                Color32::from_rgb(230, 80, 80)
+            };
             ui.label(egui::RichText::new(format!("ΔE/E = {e:+.2e} (max {:.1e})", self.sim.conservation.max_energy_error)).color(colour));
-            ui.label(format!("Δp = {:.1e}, ΔL = {:.1e}", self.sim.conservation.momentum_error(&d), self.sim.conservation.angular_momentum_error(&d)));
+            ui.label(format!(
+                "Δp = {:.1e}, ΔL = {:.1e}",
+                self.sim.conservation.momentum_error(&d),
+                self.sim.conservation.angular_momentum_error(&d)
+            ));
             if self.lagging {
-                ui.label(egui::RichText::new(format!("⚠ capped at {} steps/frame: lower the speed or raise dt", self.max_steps_per_frame)).color(Color32::from_rgb(240, 170, 60)));
+                ui.label(
+                    egui::RichText::new(format!("⚠ capped at {} steps/frame: lower the speed or raise dt", self.max_steps_per_frame))
+                        .color(Color32::from_rgb(240, 170, 60)),
+                );
             }
         });
         ui.horizontal(|ui| {
@@ -1487,11 +1601,22 @@ impl App {
                     .energy_history
                     .iter()
                     .enumerate()
-                    .map(|(i, v)| Pos2::new(rect.left() + rect.width() * i as f32 / (n - 1) as f32, rect.center().y - 0.45 * rect.height() * v / max))
+                    .map(|(i, v)| {
+                        Pos2::new(rect.left() + rect.width() * i as f32 / (n - 1) as f32, rect.center().y - 0.45 * rect.height() * v / max)
+                    })
                     .collect();
-                painter.line_segment([Pos2::new(rect.left(), rect.center().y), Pos2::new(rect.right(), rect.center().y)], Stroke::new(1.0f32, Color32::from_gray(60)));
+                painter.line_segment(
+                    [Pos2::new(rect.left(), rect.center().y), Pos2::new(rect.right(), rect.center().y)],
+                    Stroke::new(1.0f32, Color32::from_gray(60)),
+                );
                 painter.add(egui::Shape::line(pts, Stroke::new(1.0f32, Color32::from_rgb(120, 200, 255))));
-                painter.text(rect.left_top() + Vec2::new(4.0, 2.0), Align2::LEFT_TOP, format!("ΔE/E, ±{max:.1e}"), FontId::proportional(10.0), Color32::GRAY);
+                painter.text(
+                    rect.left_top() + Vec2::new(4.0, 2.0),
+                    Align2::LEFT_TOP,
+                    format!("ΔE/E, ±{max:.1e}"),
+                    FontId::proportional(10.0),
+                    Color32::GRAY,
+                );
             }
             ui.vertical(|ui| {
                 egui::ScrollArea::vertical().id_salt("log").max_height(46.0).stick_to_bottom(true).show(ui, |ui| {
@@ -1566,10 +1691,17 @@ impl App {
         }
 
         // Projected bodies, back to front.
-        let mut items: Vec<(usize, Pos2, f64)> = self.sim.system.bodies().iter().enumerate().map(|(i, b)| {
-            let (p, z) = self.view.project(b.position, rect);
-            (i, p, z)
-        }).collect();
+        let mut items: Vec<(usize, Pos2, f64)> = self
+            .sim
+            .system
+            .bodies()
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let (p, z) = self.view.project(b.position, rect);
+                (i, p, z)
+            })
+            .collect();
         items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
 
         let nearest = |mouse: Pos2| -> Option<usize> {
@@ -1651,10 +1783,12 @@ impl App {
                 let n_hat = normal.reject_from_unit(x_hat).try_normalized().unwrap_or(Vec3::Z);
                 let y_hat = n_hat.cross(x_hat);
                 let radius = (s.position - bary).norm();
-                let circle: Vec<Vec3> = (0..=180).map(|k| {
-                    let phi = 2.0 * std::f64::consts::PI * k as f64 / 180.0;
-                    bary + (x_hat * phi.cos() + y_hat * phi.sin()) * radius
-                }).collect();
+                let circle: Vec<Vec3> = (0..=180)
+                    .map(|k| {
+                        let phi = 2.0 * std::f64::consts::PI * k as f64 / 180.0;
+                        bary + (x_hat * phi.cos() + y_hat * phi.sin()) * radius
+                    })
+                    .collect();
                 self.dotted(&painter, rect, &circle, Color32::from_rgba_unmultiplied(90, 200, 220, 70));
                 for (k, q) in pts.iter().enumerate() {
                     let (pos, _) = self.view.project(*q, rect);
@@ -1662,9 +1796,16 @@ impl App {
                         continue;
                     }
                     let d = 5.0;
-                    let diamond = vec![pos + Vec2::new(0.0, -d), pos + Vec2::new(d, 0.0), pos + Vec2::new(0.0, d), pos + Vec2::new(-d, 0.0)];
+                    let diamond =
+                        vec![pos + Vec2::new(0.0, -d), pos + Vec2::new(d, 0.0), pos + Vec2::new(0.0, d), pos + Vec2::new(-d, 0.0)];
                     painter.add(egui::Shape::closed_line(diamond, Stroke::new(1.5f32, TEAL)));
-                    painter.text(pos + Vec2::new(d + 3.0, -d), Align2::LEFT_BOTTOM, format!("L{}", k + 1), FontId::proportional(11.0), TEAL);
+                    painter.text(
+                        pos + Vec2::new(d + 3.0, -d),
+                        Align2::LEFT_BOTTOM,
+                        format!("L{}", k + 1),
+                        FontId::proportional(11.0),
+                        TEAL,
+                    );
                 }
             }
         }
@@ -1675,7 +1816,10 @@ impl App {
                 if b.id() != p.id() {
                     let mu = self.sim.system.g * (p.mass() + b.mass());
                     let r_max = 20.0 * self.sim.system.extent().max(b.position.distance(p.position));
-                    let pts: Vec<Vec3> = orbit::conic_points(mu, b.position - p.position, b.velocity - p.velocity, 240, r_max).into_iter().map(|q| p.position + q).collect();
+                    let pts: Vec<Vec3> = orbit::conic_points(mu, b.position - p.position, b.velocity - p.velocity, 240, r_max)
+                        .into_iter()
+                        .map(|q| p.position + q)
+                        .collect();
                     let c = c32(b.colour());
                     self.dotted(&painter, rect, &pts, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 80));
                 }
@@ -1703,7 +1847,13 @@ impl App {
                 painter.circle_stroke(*p, r + 6.0, Stroke::new(1.5f32, Color32::WHITE));
             }
             if self.show_labels || selected == Some(b.id()) {
-                painter.text(*p + Vec2::new(r + 5.0, 0.0), Align2::LEFT_CENTER, &b.name, FontId::proportional(12.0), Color32::from_gray(210));
+                painter.text(
+                    *p + Vec2::new(r + 5.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    &b.name,
+                    FontId::proportional(12.0),
+                    Color32::from_gray(210),
+                );
             }
         }
 
@@ -1727,11 +1877,21 @@ impl App {
                 painter.line_segment([start, tip], Stroke::new(2.0f32, ORANGE));
                 let dir = (tip - start).normalized();
                 let side = Vec2::new(-dir.y, dir.x);
-                painter.add(egui::Shape::convex_polygon(vec![tip, tip - dir * 10.0 + side * 5.0, tip - dir * 10.0 - side * 5.0], ORANGE, Stroke::NONE));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![tip, tip - dir * 10.0 + side * 5.0, tip - dir * 10.0 - side * 5.0],
+                    ORANGE,
+                    Stroke::NONE,
+                ));
                 let v = self.aim_velocity().norm();
                 let ratio = v / self.reference_speed(spawn).max(f64::MIN_POSITIVE);
                 let verdict = if ratio < 1.0 { "bound" } else { "escapes" };
-                painter.text(tip + Vec2::new(12.0, -12.0), Align2::LEFT_BOTTOM, format!("{} = {ratio:.2} v_esc ({verdict})", self.fmt_speed(v)), FontId::proportional(12.0), ORANGE);
+                painter.text(
+                    tip + Vec2::new(12.0, -12.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("{} = {ratio:.2} v_esc ({verdict})", self.fmt_speed(v)),
+                    FontId::proportional(12.0),
+                    ORANGE,
+                );
             }
         }
 
@@ -1744,18 +1904,42 @@ impl App {
         let px = (nice * self.units.length * self.view.scale) as f32;
         let p0 = Pos2::new(rect.left() + 16.0, rect.bottom() - 16.0);
         painter.line_segment([p0, p0 + Vec2::new(px, 0.0)], Stroke::new(2.0f32, Color32::GRAY));
-        painter.text(p0 + Vec2::new(0.0, -6.0), Align2::LEFT_BOTTOM, format!("{} {}", sig(nice), self.unit_spec.length), FontId::proportional(11.0), Color32::GRAY);
+        painter.text(
+            p0 + Vec2::new(0.0, -6.0),
+            Align2::LEFT_BOTTOM,
+            format!("{} {}", sig(nice), self.unit_spec.length),
+            FontId::proportional(11.0),
+            Color32::GRAY,
+        );
         if self.corotate && self.frame().is_some() {
-            painter.text(Pos2::new(rect.left() + 16.0, rect.top() + 10.0), Align2::LEFT_TOP, "co-rotating frame", FontId::proportional(11.0), TEAL);
+            painter.text(
+                Pos2::new(rect.left() + 16.0, rect.top() + 10.0),
+                Align2::LEFT_TOP,
+                "co-rotating frame",
+                FontId::proportional(11.0),
+                TEAL,
+            );
         }
         let hint = if aiming {
             "aim mode · click: place the launch point · drag: aim and fire · shift-drag: pan · scroll: zoom · Esc: clear"
         } else {
             "drag: pan · scroll: zoom · right-drag: tilt · click: select · space: run/pause · F: fit · F11: full screen"
         };
-        painter.text(Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0), Align2::RIGHT_BOTTOM, hint, FontId::proportional(11.0), Color32::from_gray(90));
+        painter.text(
+            Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0),
+            Align2::RIGHT_BOTTOM,
+            hint,
+            FontId::proportional(11.0),
+            Color32::from_gray(90),
+        );
         if self.sim.system.is_empty() {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "Add bodies on the left or load a preset above", FontId::proportional(16.0), Color32::GRAY);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Add bodies on the left or load a preset above",
+                FontId::proportional(16.0),
+                Color32::GRAY,
+            );
         }
     }
 }
@@ -1771,7 +1955,13 @@ impl eframe::App for App {
         self.view.frame_yaw = self.frame().map_or(0.0, |f| -f.theta);
 
         let (space, fit, delete, f11, escape) = ctx.input(|i| {
-            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::F), i.key_pressed(egui::Key::Delete), i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape))
+            (
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::F),
+                i.key_pressed(egui::Key::Delete),
+                i.key_pressed(egui::Key::F11),
+                i.key_pressed(egui::Key::Escape),
+            )
         });
         let typing = ctx.wants_keyboard_input();
         if space && !typing {

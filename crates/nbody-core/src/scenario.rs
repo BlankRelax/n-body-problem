@@ -181,7 +181,16 @@ pub struct OrbitSpec {
 
 impl Default for OrbitSpec {
     fn default() -> Self {
-        OrbitSpec { around: String::new(), a: 1.0, e: 0.0, inclination: 0.0, raan: 0.0, arg_periapsis: 0.0, true_anomaly: None, mean_anomaly: None }
+        OrbitSpec {
+            around: String::new(),
+            a: 1.0,
+            e: 0.0,
+            inclination: 0.0,
+            raan: 0.0,
+            arg_periapsis: 0.0,
+            true_anomaly: None,
+            mean_anomaly: None,
+        }
     }
 }
 
@@ -302,8 +311,12 @@ fn build_structure(
     let mass_si = mass.map(|m| m * u.mass);
     let radius_si = radius.map(|r| r * u.length);
     match (mass_si, radius_si) {
-        (Some(m), None) => SphericalStructure::uniform_with_mass(material.clone().unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string())),
-        (None, Some(r)) => SphericalStructure::uniform_with_radius(material.clone().unwrap_or(Material::Rock), r).map_err(|e| err(e.to_string())),
+        (Some(m), None) => {
+            SphericalStructure::uniform_with_mass(material.clone().unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string()))
+        }
+        (None, Some(r)) => {
+            SphericalStructure::uniform_with_radius(material.clone().unwrap_or(Material::Rock), r).map_err(|e| err(e.to_string()))
+        }
         (Some(m), Some(r)) => {
             if let (Some(core), Some(mantle)) = (core, material) {
                 return structure::fit_two_layer(core.clone(), mantle.clone(), m, r).map_err(|e| err(e.to_string()));
@@ -364,7 +377,10 @@ impl Scenario {
             }
             let structure = build_structure(&name, spec.mass, spec.radius, &spec.material, &spec.core, &spec.layers, &u)?;
             let (position, velocity) = if let Some(o) = &spec.orbit {
-                let primary = system.find(&o.around).ok_or_else(|| err(format!("orbit.around = '{}' is not a body listed above it", o.around)))?.clone();
+                let primary = system
+                    .find(&o.around)
+                    .ok_or_else(|| err(format!("orbit.around = '{}' is not a body listed above it", o.around)))?
+                    .clone();
                 let mu = g * (primary.mass() + structure.mass());
                 let nu = match (o.true_anomaly, o.mean_anomaly) {
                     (Some(t), _) => t.to_radians(),
@@ -466,7 +482,9 @@ impl Scenario {
             .collect();
         let (dt, adaptive) = match config.timestep {
             TimestepPolicy::Fixed { dt } => (Some(dt / u.time), None),
-            TimestepPolicy::Adaptive { eta, dt_min, dt_max } => (None, Some(AdaptiveSpec { eta, dt_min: dt_min / u.time, dt_max: dt_max / u.time })),
+            TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
+                (None, Some(AdaptiveSpec { eta, dt_min: dt_min / u.time, dt_max: dt_max / u.time }))
+            }
         };
         let (force, theta) = match config.force {
             ForceMethod::Direct => ("direct".to_string(), 0.5),

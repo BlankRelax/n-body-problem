@@ -222,11 +222,7 @@ impl SphericalStructure {
     /// mass scales as `factor³`).
     pub fn scaled(&self, factor: f64) -> Self {
         SphericalStructure {
-            layers: self
-                .layers
-                .iter()
-                .map(|l| Layer { outer_radius: l.outer_radius * factor, material: l.material.clone() })
-                .collect(),
+            layers: self.layers.iter().map(|l| Layer { outer_radius: l.outer_radius * factor, material: l.material.clone() }).collect(),
         }
     }
 

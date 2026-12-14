@@ -163,7 +163,13 @@ pub fn body_detail(system: &NBodySystem, body: &Body, u: &Units) -> String {
             let _ = writeln!(out, "    Hill radius   {}", u.len(hill));
             let roche_r = orbit::roche_limit_rigid(primary.radius(), primary.mean_density(), body.mean_density());
             let roche_f = orbit::roche_limit_fluid(primary.radius(), primary.mean_density(), body.mean_density());
-            let flag = if r.norm() < roche_r { "  <-- INSIDE rigid Roche limit" } else if r.norm() < roche_f { "  <-- inside fluid Roche limit" } else { "" };
+            let flag = if r.norm() < roche_r {
+                "  <-- INSIDE rigid Roche limit"
+            } else if r.norm() < roche_f {
+                "  <-- inside fluid Roche limit"
+            } else {
+                ""
+            };
             let _ = writeln!(out, "    Roche limit   rigid {}, fluid {}{}", u.len(roche_r), u.len(roche_f), flag);
         }
     }
@@ -250,7 +256,14 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
         TimestepPolicy::Adaptive { eta, .. } => format!("adaptive (η={eta}), last {}", u.time(sim.last_dt)),
     };
     let mut out = String::new();
-    let _ = writeln!(out, "t = {}   bodies = {}   steps = {}   force evaluations = {}", u.time(d.time), d.bodies, sim.steps, sim.force_evaluations);
+    let _ = writeln!(
+        out,
+        "t = {}   bodies = {}   steps = {}   force evaluations = {}",
+        u.time(d.time),
+        d.bodies,
+        sim.steps,
+        sim.force_evaluations
+    );
     let _ = writeln!(
         out,
         "integrator = {} ({}), dt = {}, forces = {}, collisions = {}",
@@ -260,14 +273,20 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
         sim.config().force.name(),
         sim.config().collisions
     );
-    let _ = writeln!(out, "E = {:+.6e} J  (K = {:.6e}, U = {:+.6e}), virial 2K/|U| = {:.4}", d.total, d.kinetic, d.potential, d.virial_ratio);
+    let _ =
+        writeln!(out, "E = {:+.6e} J  (K = {:.6e}, U = {:+.6e}), virial 2K/|U| = {:.4}", d.total, d.kinetic, d.potential, d.virial_ratio);
     let _ = writeln!(
         out,
         "relative drift: energy {:+.3e} (max {:.3e}), momentum {:.3e}, angular momentum {:.3e}",
         e_err, sim.conservation.max_energy_error, p_err, l_err
     );
     if sim.conservation.collision_energy_change != 0.0 {
-        let _ = writeln!(out, "mechanical energy changed by collisions: {:+.4e} J ({} events)", sim.conservation.collision_energy_change, sim.collisions.len());
+        let _ = writeln!(
+            out,
+            "mechanical energy changed by collisions: {:+.4e} J ({} events)",
+            sim.conservation.collision_energy_change,
+            sim.collisions.len()
+        );
     }
     out
 }
