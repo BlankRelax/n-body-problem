@@ -92,10 +92,12 @@ so the shortened step ends with the pair at most touching, and the clamp
 bites only in the last step before a contact. The quarter-separation term
 stops a pair resting against each other, or closing slowly, from demanding
 ever smaller steps, and the step is never shortened by more than a factor
-of 1000 (`simulation::CONTACT_STEP_FLOOR`) nor below the clock resolution.
-The test `fast_head_on_pairs_do_not_tunnel_through_each_other` fires a
-pair at twenty times its escape speed with a fixed step of ten contact
-separations and with `η = 1`, and requires exactly one merger either way.
+of 1000 (`simulation::CONTACT_STEP_FLOOR`) nor below the clock resolution;
+it may, though, go below an adaptive policy's `dt_min`, which bounds only
+the dynamical-time estimate. The test
+`fast_head_on_pairs_do_not_tunnel_through_each_other` fires a pair at
+twenty times its escape speed with a fixed step of ten contact separations
+and with `η = 1`, and requires exactly one merger either way.
 
 ## 3. Barnes–Hut tree (`force/barnes_hut.rs`)
 
