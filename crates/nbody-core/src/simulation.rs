@@ -124,8 +124,8 @@ pub struct Simulation {
     /// Bounce mode is pulled back into overlap by gravity every step and
     /// bounces again) is folded into one entry whose `count` grows and
     /// whose energy and angular-momentum changes are the totals, so the log
-    /// stays short while the physics is untouched; [`collision_count`]
-    /// (`Self::collision_count`) counts every event.
+    /// stays short while the physics is untouched;
+    /// [`collision_count`](Self::collision_count) counts every event.
     pub collisions: Vec<CollisionEvent>,
     /// Every collision event so far, including those folded into one log entry.
     pub collision_count: u64,
