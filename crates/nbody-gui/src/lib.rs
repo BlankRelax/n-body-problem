@@ -1716,6 +1716,11 @@ impl App {
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
+        // The turn that keeps the co-rotating pair still, from the positions
+        // this frame draws: taken here, after the frame's steps and the Step
+        // button, not before them, or the view would lag a frame behind the
+        // bodies and snap when the run pauses.
+        self.view.frame_yaw = self.frame().map_or(0.0, |f| -f.theta);
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = response.rect;
         painter.rect_filled(rect, 0.0f32, Color32::from_rgb(8, 9, 14));
@@ -2042,7 +2047,6 @@ impl eframe::App for App {
         if self.lagrange_pair().is_none() && self.sim.system.len() >= 2 {
             self.default_lagrange_pair(None);
         }
-        self.view.frame_yaw = self.frame().map_or(0.0, |f| -f.theta);
 
         let (space, fit, delete, f11, escape) = ctx.input(|i| {
             (
@@ -2307,6 +2311,26 @@ mod tests {
         });
         assert_eq!(around, None);
         assert_eq!(target, Some(sun));
+    }
+
+    /// The co-rotating view must turn by the angle of the positions it
+    /// draws: the yaw is taken in the canvas, after the frame's steps.
+    #[test]
+    fn corotating_view_turns_with_the_positions_it_draws() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("lagrange-points").expect("preset"), "Lagrange points".into());
+        app.corotate = true;
+        let (p, s) = app.lagrange_pair().map(|(p, s)| (p.id(), s.id())).expect("a pair");
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            app.advance_frame(1.0 / 60.0);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui));
+            });
+            let expected = -Frame::new(app.sim.system.get(p).unwrap(), app.sim.system.get(s).unwrap()).theta;
+            assert_eq!(app.view.frame_yaw, expected);
+        }
+        assert_ne!(app.view.frame_yaw, 0.0);
     }
 
     /// Trails share a budget of points: a planetary system keeps 2500 per

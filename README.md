@@ -342,8 +342,9 @@ save my_system.toml
   (each trail holds up to 2500 points and all of them together up to
   150,000, so a 200-body cluster's trails cover the same span with 750
   points each; on screen, points closer than half a point to the last one
-  drawn are left out); the Lagrange-point overlay and the co-rotating view;
-  full screen (also F11; Esc leaves).
+  drawn are left out); the Lagrange-point overlay and the co-rotating view,
+  which turns by the angle of the positions it draws; full screen (also
+  F11; Esc leaves).
 * **Left panel:** the body list. Select one to edit its name, mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body, park it at one of the pair's
@@ -431,7 +432,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 112 unit tests, among them:
+`cargo test --workspace` runs 113 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -509,5 +510,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the once-per-frame diagnostics follow the clock of an emptied system,
   "Clear all" forgets the ids that pointed into the old system so a body can
   be added to the empty canvas, a body combo drops a deleted body's id,
+  the co-rotating view's turn is that of the positions the canvas draws,
   and the 200-body Plummer cluster keeps 750 trail points per body and
   hands the painter no more than it stores.
