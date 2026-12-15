@@ -91,7 +91,11 @@ pub struct Simulation {
     integrator: Box<dyn Integrator>,
     state: State,
     mass: Vec<f64>,
-    synced_generation: Option<u64>,
+    /// System generation, `G` and softening that `state` (and the
+    /// accelerations it caches for the next kick) was built under. `g` and
+    /// `softening` are public fields, so writing them does not bump the
+    /// generation; they are part of the key instead.
+    synced: Option<(u64, f64, f64)>,
     pub steps: u64,
     pub force_evaluations: u64,
     pub last_dt: f64,
@@ -124,7 +128,7 @@ impl Simulation {
             config,
             state: State::default(),
             mass: Vec::new(),
-            synced_generation: None,
+            synced: None,
             steps: 0,
             force_evaluations: 0,
             collisions: Vec::new(),
@@ -170,11 +174,12 @@ impl Simulation {
     }
 
     fn sync_state(&mut self) {
-        if self.synced_generation != Some(self.system.generation()) || self.state.len() != self.system.len() {
+        let key = (self.system.generation(), self.system.g, self.system.softening);
+        if self.synced != Some(key) || self.state.len() != self.system.len() {
             let (mut pos, mut vel) = (std::mem::take(&mut self.state.pos), std::mem::take(&mut self.state.vel));
             self.system.fill_state(&mut pos, &mut vel, &mut self.mass);
             self.state = State::new(pos, vel);
-            self.synced_generation = Some(self.system.generation());
+            self.synced = Some(key);
         }
     }
 
@@ -422,6 +427,36 @@ mod tests {
             assert!(steps < 100_000);
         }
         assert_eq!(sim.system.time, 2.0);
+    }
+
+    /// `g` and `softening` are plain fields (the shell's `softening` command
+    /// writes one directly). After a change the next step must use the new
+    /// force law throughout, not kick first with accelerations cached under
+    /// the old one.
+    #[test]
+    fn force_law_edits_invalidate_cached_accelerations() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1e-3, Vec3::X, Vec3::new(0.0, 1.0, 0.0)).unwrap());
+        for integrator in IntegratorKind::ALL {
+            let cfg = SimulationConfig {
+                integrator,
+                timestep: TimestepPolicy::fixed(0.01),
+                collisions: CollisionMode::None,
+                ..Default::default()
+            };
+            let mut sim = Simulation::new(s.clone(), cfg.clone());
+            sim.step();
+            sim.system.softening = 0.3;
+            sim.system.g = 1.5;
+            // Reference: a fresh simulation of the same state under the new law.
+            let mut fresh = Simulation::new(sim.system.clone(), cfg);
+            sim.step();
+            fresh.step();
+            for (a, b) in sim.system.bodies().iter().zip(fresh.system.bodies()) {
+                assert_eq!((a.position, a.velocity), (b.position, b.velocity), "{integrator}");
+            }
+        }
     }
 
     #[test]
