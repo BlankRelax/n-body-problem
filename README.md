@@ -353,7 +353,9 @@ save my_system.toml
   the same span with 750 points each; on screen, points closer than half a
   point to the last one drawn are left out); the Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
-  full screen (also F11; Esc leaves).
+  full screen (also F11; Esc leaves). Under the bar, "About this scenario"
+  gives the loaded scenario's description, the text `nbody info` prints;
+  fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
   out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not), mass, radius,
@@ -445,7 +447,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 120 unit tests, among them:
+`cargo test --workspace` runs 121 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -531,5 +533,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   on, choosing the pair's secondary as Lagrange primary swaps the two, the
   Step button logs the merger it steps into and records the energy error,
   mass units read as names, the Barycentre button carries the trails, the
-  view's centre and the launch point along with the bodies, and a wheel
-  fling of any size leaves the zoom positive.
+  view's centre and the launch point along with the bodies, a wheel fling
+  of any size leaves the zoom positive, and the scenario's description is
+  shown under the top bar and stays through Reset.

@@ -883,6 +883,16 @@ impl App {
                 self.set_fullscreen(&ctx, !fs);
             }
         });
+        // What the scenario is and what to look for, as the CLI prints it.
+        // Reset loads the same scenario again, so the note stays through it.
+        if !self.scenario.description.is_empty() {
+            egui::CollapsingHeader::new("About this scenario").default_open(true).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("{}:", self.scenario_name));
+                    ui.label(&self.scenario.description);
+                });
+            });
+        }
     }
 
     fn bodies_panel(&mut self, ui: &mut egui::Ui) {
@@ -2615,7 +2625,7 @@ mod tests {
         let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
         let mars = app.sim.system.find("Mars").map(|b| b.id()).expect("Mars");
         let ctx = egui::Context::default();
-        let mut show = |app: &mut App| {
+        let show = |app: &mut App| {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
             });
@@ -2730,7 +2740,7 @@ mod tests {
         let mut app = App::new();
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
-        let mut frame = |app: &mut App, wheel: f32| {
+        let frame = |app: &mut App, wheel: f32| {
             let mut events = vec![egui::Event::PointerMoved(rect.center())];
             if wheel != 0.0 {
                 events.push(egui::Event::MouseWheel {
@@ -2752,5 +2762,47 @@ mod tests {
         assert!(out.is_finite() && out > 0.0 && out < before, "scale {before} -> {out}");
         frame(&mut app, 6000.0);
         assert!(app.view.scale > out, "scale {out} -> {}", app.view.scale);
+    }
+
+    /// Every text a frame's shapes draw, for checking what a panel shows.
+    fn texts(out: &egui::FullOutput) -> Vec<String> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => into.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for s in &out.shapes {
+            walk(&s.shape, &mut found);
+        }
+        found
+    }
+
+    /// The loaded scenario's description is on show under the top bar, and
+    /// Reset, which loads the same scenario again, keeps it there.
+    #[test]
+    fn scenario_description_is_shown_and_survives_reset() {
+        let mut app = App::new();
+        let description = app.scenario.description.clone();
+        assert!(!description.is_empty());
+        let ctx = egui::Context::default();
+        // A top panel is one widget tall until it has measured its content
+        // once, and clips what lies below; the second frame shows it all.
+        let shown = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::TopBottomPanel::top("top").show(ctx, |ui| app.top_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames"))
+        };
+        let t = shown(&mut app);
+        assert!(t.iter().any(|s| s == "About this scenario"), "{t:?}");
+        assert!(t.contains(&description), "{t:?}");
+        app.reset();
+        assert!(shown(&mut app).contains(&description));
     }
 }
