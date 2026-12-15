@@ -414,7 +414,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 93 unit tests, among them:
+`cargo test --workspace` runs 94 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -441,6 +441,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   restitution; the physical regime map merges slow impacts, merges fast
   non-grazing ones and bounces fast grazing ones, flipping exactly at
   `sin θ = R_t / (R_t + R_p)`.
+* Changing the force method or θ through `set_config` or `set_force`
+  recomputes the cached accelerations under the new method, for every
+  integrator.
 * **No tunnelling:** a pair fired head-on at twenty times its escape speed
   merges exactly once, whether the step is fixed at ten contact separations
   or adaptive with η = 1; the impact speed and angle an event reports are

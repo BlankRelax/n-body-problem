@@ -149,9 +149,14 @@ impl Simulation {
         &self.config
     }
 
+    /// Replace the whole configuration. A change of integrator or of force
+    /// method (including θ) drops the accelerations cached for the next
+    /// kick, so the next step is computed throughout under the new scheme.
     pub fn set_config(&mut self, config: SimulationConfig) {
         if config.integrator != self.config.integrator {
             self.integrator = config.integrator.build();
+        }
+        if config.integrator != self.config.integrator || config.force != self.config.force {
             self.state.acc_valid = false;
         }
         self.config = config;
@@ -172,8 +177,9 @@ impl Simulation {
     }
 
     pub fn set_force(&mut self, force: ForceMethod) {
-        self.config.force = force;
-        self.state.acc_valid = false;
+        let mut c = self.config.clone();
+        c.force = force;
+        self.set_config(c);
     }
 
     /// Re-baseline the conservation tracker (after manual edits, say).
@@ -486,6 +492,53 @@ mod tests {
             for (a, b) in sim.system.bodies().iter().zip(fresh.system.bodies()) {
                 assert_eq!((a.position, a.velocity), (b.position, b.velocity), "{integrator}");
             }
+        }
+    }
+
+    /// Switching the force method, or only θ, through `set_config` or
+    /// `set_force` must drop the cached accelerations too, or a kick-first
+    /// integrator's next half-kick would still use the old method.
+    #[test]
+    fn force_method_changes_invalidate_cached_accelerations() {
+        use rand::{Rng, SeedableRng};
+        // A cloud wide enough that the tree accepts nodes at θ = 1.
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let mut s = NBodySystem::new(1.0);
+        for k in 0..24 {
+            let p = Vec3::new(rng.gen_range(-10.0..10.0), rng.gen_range(-10.0..10.0), rng.gen_range(-10.0..10.0));
+            s.add(Body::uniform(format!("b{k}"), Material::Rock, 1.0, p, Vec3::ZERO).unwrap());
+        }
+        s.softening = 0.1;
+        let same_state = |a: &Simulation, b: &Simulation| {
+            a.system.bodies().iter().zip(b.system.bodies()).all(|(x, y)| (x.position, x.velocity) == (y.position, y.velocity))
+        };
+        for integrator in IntegratorKind::ALL {
+            let direct = SimulationConfig {
+                integrator,
+                timestep: TimestepPolicy::fixed(0.01),
+                force: ForceMethod::Direct,
+                collisions: CollisionMode::None,
+            };
+            let coarse = SimulationConfig { force: ForceMethod::BarnesHut { theta: 1.0 }, ..direct.clone() };
+            let fine = SimulationConfig { force: ForceMethod::BarnesHut { theta: 0.3 }, ..direct.clone() };
+            let mut sim = Simulation::new(s.clone(), direct.clone());
+            sim.step();
+            // The tree at θ = 1 really does give a different step from direct summation.
+            let mut stale = Simulation::new(sim.system.clone(), direct);
+            stale.step();
+            // Reference: a fresh simulation of the same state under the new method.
+            let mut fresh = Simulation::new(sim.system.clone(), coarse.clone());
+            sim.set_config(coarse);
+            sim.step();
+            fresh.step();
+            assert!(same_state(&sim, &fresh), "{integrator}: set_config");
+            assert!(!same_state(&stale, &fresh), "{integrator}: θ = 1 is indistinguishable from direct here");
+            // Only θ changes, through set_force.
+            let mut fresh = Simulation::new(sim.system.clone(), fine.clone());
+            sim.set_force(fine.force);
+            sim.step();
+            fresh.step();
+            assert!(same_state(&sim, &fresh), "{integrator}: set_force");
         }
     }
 
