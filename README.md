@@ -85,6 +85,12 @@ cargo install wasm-bindgen-cli --version 0.2.129 --locked
 node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-problem.html
 ```
 
+The script builds with the `wasm-release` cargo profile: the release code
+with the function-name section stripped and without eframe's accesskit
+feature, which its web backend does not implement (together about an
+eighth of the module). A plain `--release` build keeps the names for
+browser dev tools.
+
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
 `start(container)`. Its promise rejects if the browser has no WebGL2, and

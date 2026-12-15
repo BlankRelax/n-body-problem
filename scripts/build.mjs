@@ -2,7 +2,8 @@
 //
 //   node scripts/build.mjs
 //
-// 1. compiles the `nbody-gui` crate to WebAssembly (release),
+// 1. compiles the `nbody-gui` crate to WebAssembly with the size-oriented
+//    `wasm-release` cargo profile (see the workspace Cargo.toml),
 // 2. generates the JavaScript bindings with wasm-bindgen,
 // 3. writes dist/ — a static site (index.html, the module, the stylesheet)
 //    that any web server can host, and that other sites embed by calling the
@@ -28,13 +29,14 @@ const NAME = 'nbody_gui';
 
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit' });
 
-run('cargo', ['build', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'nbody-gui']);
+const PROFILE = 'wasm-release';
+run('cargo', ['build', '--profile', PROFILE, '--target', 'wasm32-unknown-unknown', '-p', 'nbody-gui']);
 rmSync(DIST, { recursive: true, force: true });
 run('wasm-bindgen', [
   '--target', 'web',
   '--no-typescript',
   '--out-dir', join(DIST, 'pkg'),
-  join(ROOT, 'target', 'wasm32-unknown-unknown', 'release', `${NAME}.wasm`),
+  join(ROOT, 'target', 'wasm32-unknown-unknown', PROFILE, `${NAME}.wasm`),
 ]);
 for (const file of ['index.html', 'main.js', 'nbody.css']) {
   cpSync(join(WEB, file), join(DIST, file));

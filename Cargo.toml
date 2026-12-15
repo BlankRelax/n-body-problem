@@ -23,5 +23,14 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# scripts/build.mjs builds the web module with this profile: the release
+# code with the name section stripped (function names for browser dev
+# tools, 11% of the module). Measured and left out: opt-level "s" takes a
+# further 8% off but slows the force kernels by a quarter; fat LTO changes
+# neither size nor speed; panic = "abort" is already the wasm32 default.
+[profile.wasm-release]
+inherits = "release"
+strip = true
+
 [profile.dev]
 opt-level = 1
