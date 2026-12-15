@@ -12,6 +12,10 @@
 //! the node width and `d` the distance to the node's centre of mass; only
 //! the monopole term is kept. With θ = 0.5 the typical relative force error
 //! is ~1e-2, with θ = 0.3 ~1e-3; θ = 0 reproduces direct summation exactly.
+//! A node that contains the body itself is always opened, whatever θ: the
+//! body and the node's centre of mass both lie inside the cube, whose
+//! diagonal is `s √3`, so for θ > 1/√3 the distance test alone could accept
+//! it and the body would feel its own mass.
 
 use crate::vector::Vec3;
 
@@ -178,7 +182,9 @@ impl Octree {
             let d = node.com - pi;
             let dist2 = d.norm_sq();
             let s = 2.0 * node.half;
-            if s * s < theta * theta * dist2 {
+            // Never accept a node the body itself lies in (see the module doc).
+            let inside = (pi - node.centre).max_abs_component() <= node.half;
+            if !inside && s * s < theta * theta * dist2 {
                 let r2 = dist2 + eps2;
                 acc += d * (g * node.mass / (r2 * r2.sqrt()));
             } else {
@@ -246,6 +252,24 @@ mod tests {
         rms = (rms / pos.len() as f64).sqrt();
         assert!(rms < 1e-2, "rms relative error {rms}");
         assert!(worst < 0.2, "worst relative error {worst}");
+    }
+
+    /// With θ > 1/√3 the distance test alone can accept a node that the body
+    /// itself lies in, and the body then feels its own mass. A light body in
+    /// one corner of the root cube and one a thousand times heavier in the
+    /// opposite corner put the root's centre of mass 0.999 of the diagonal
+    /// away from the light body, which passes `s/d < 0.7`; the root must be
+    /// opened all the same, giving direct summation exactly.
+    #[test]
+    fn a_node_containing_the_body_is_never_accepted() {
+        let pos = vec![Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)];
+        let mass = vec![1.0, 1000.0];
+        let (mut a_bh, mut a_d) = (Vec::new(), Vec::new());
+        accelerations(&pos, &mass, 1.0, 0.0, 0.7, &mut a_bh);
+        direct::accelerations(&pos, &mass, 1.0, 0.0, &mut a_d);
+        for (x, y) in a_bh.iter().zip(&a_d) {
+            assert!((*x - *y).norm() <= 1e-12 * y.norm(), "{x:?} vs {y:?}");
+        }
     }
 
     #[test]

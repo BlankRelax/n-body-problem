@@ -105,6 +105,12 @@ An octree is rebuilt at every force evaluation. Each node stores its total
 mass and centre of mass; a body interacts with a node as a single monopole
 when the opening criterion `s / d < θ` holds (`s` the node width, `d` the
 distance to its centre of mass), otherwise the node's children are visited.
+A node that contains the body itself is always opened: the body and the
+node's centre of mass both lie inside the cube, whose diagonal is `s √3`,
+so for `θ > 1/√3` the distance test alone could accept it and the body
+would feel its own mass (the test
+`a_node_containing_the_body_is_never_accepted` puts a light body and one a
+thousand times heavier in opposite corners of the root cube at `θ = 0.7`).
 Cost is `O(N log N)` with a controllable error: with `θ = 0.5` the RMS
 relative force error on a random cloud is ~1e-2, with `θ = 0` the result is
 identical to direct summation (tested). Because the tree force is not exactly

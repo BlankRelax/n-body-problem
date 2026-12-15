@@ -414,11 +414,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 92 unit tests, among them:
+`cargo test --workspace` runs 93 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
-  θ = 0.5 on a 2000-body cloud; coincident bodies terminate.
+  θ = 0.5 on a 2000-body cloud; coincident bodies terminate; a node the body
+  itself lies in is never accepted, so two bodies in opposite corners of the
+  root cube get direct summation exactly even at θ = 0.7.
 * **Integrator orders** measured on an eccentric Kepler orbit (≥ 2 for
   leapfrog, ≥ 4 for the others); symplectic schemes keep bounded energy error
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.
