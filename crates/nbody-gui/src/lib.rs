@@ -1011,7 +1011,7 @@ impl App {
     }
 
     fn lagrange_ui(&mut self, ui: &mut egui::Ui) {
-        ui.small("The five points where a small body keeps station with a pair of bodies on a circular orbit. L4 and L5 are stable when the secondary carries under 3.85% of the pair's mass; L1-L3 are saddle points.");
+        ui.small("The five points where a small body keeps station with a pair of bodies on a circular orbit. L1-L3 are saddle points (unstable); L4 and L5 are stable when the secondary carries under 3.85% of the pair's mass.");
         ui.horizontal_wrapped(|ui| {
             ui.label("primary");
             let mut p = self.lagrange_primary;
@@ -1039,6 +1039,16 @@ impl App {
                 self.fmt_len((-l3 - mu) * a),
                 p.name
             ));
+            // Rates of the circular problem at the current separation, as the points drawn are.
+            let n = (self.sim.system.g * (p.mass() + s.mass()) / (a * a * a)).sqrt();
+            let doubling = |x: f64| self.fmt_time(std::f64::consts::LN_2 / (orbit::collinear_lagrange_growth_rate(mu, x) * n));
+            ui.small(format!(
+                "L4 and L5 are hilltops of the effective potential, not hollows: a body nudged off one starts to roll away, and it is the Coriolis force of the turning frame that bends its path into a loop about the point, which works only while μ is small. L1-L3 are saddles: nudged off L1 a probe doubles its displacement every {}, off L2 every {}, off L3 every {}.",
+                doubling(l1),
+                doubling(l2),
+                doubling(l3)
+            ));
+            ui.small("In the Solar System, SOHO was placed at Sun-Earth L1 to watch the Sun without interruption and JWST circles Sun-Earth L2; more than 16,000 known Trojan asteroids share Jupiter's orbit about its L4 and L5, and Earth has two, 2010 TK7 and 2020 XL5.");
             if el.elements.e > 0.05 {
                 ui.small(format!("The pair's orbit has e = {:.3}: the points shown are those of the instantaneous circular problem and drift as it goes round.", el.elements.e));
             }
@@ -2804,5 +2814,37 @@ mod tests {
         assert!(t.contains(&description), "{t:?}");
         app.reset();
         assert!(shown(&mut app).contains(&description));
+    }
+
+    /// The Lagrange panel says how fast a probe leaves each collinear point
+    /// of the chosen pair: the doubling times of the circular problem at the
+    /// pair's current separation, from the exact growth rates (for the Sun
+    /// and Jupiter L1 is quicker than L2, and L3 fifty times slower).
+    #[test]
+    fn lagrange_panel_quotes_the_saddle_doubling_times() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("lagrange-points").expect("preset"), "Lagrange points".into());
+        let (p, s) = app.lagrange_pair().map(|(p, s)| (p.clone(), s.clone())).expect("a pair");
+        assert_eq!((p.name.as_str(), s.name.as_str()), ("Sun", "Jupiter"));
+        let mu = s.mass() / (p.mass() + s.mass());
+        let a = s.position.distance(p.position);
+        let n = (app.sim.system.g * (p.mass() + s.mass()) / (a * a * a)).sqrt();
+        let [t1, t2, t3] = orbit::collinear_lagrange_points(mu)
+            .map(|x| std::f64::consts::LN_2 / (orbit::collinear_lagrange_growth_rate(mu, x) * n) / app.units.time);
+        assert!(t1 < t2 && 40.0 * t2 < t3, "{t1} {t2} {t3}");
+        assert!((t1 - 0.49).abs() < 0.02 && (t3 - 26.2).abs() < 0.5, "{t1} {t3}");
+        let ctx = egui::Context::default();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.lagrange_ui(ui));
+        });
+        let shown = texts(&out).join("\n");
+        let expected = format!(
+            "every {}, off L2 every {}, off L3 every {}.",
+            app.fmt_time(t1 * app.units.time),
+            app.fmt_time(t2 * app.units.time),
+            app.fmt_time(t3 * app.units.time)
+        );
+        assert!(shown.contains(&expected), "{expected:?} not in {shown:?}");
+        assert!(shown.contains("Coriolis") && shown.contains("2020 XL5"), "{shown:?}");
     }
 }

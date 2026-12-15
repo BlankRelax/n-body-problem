@@ -367,11 +367,14 @@ save my_system.toml
   position and velocity (choose "(none)" as the body to orbit), or straight
   onto L1–L5; "Clear all" empties the canvas. The "Lagrange points"
   section picks the primary–secondary pair, reports the mass ratio and
-  Routh stability, and toggles the overlay and the co-rotating frame (in
-  which trails are drawn too, so Trojans trace tadpoles and horseshoe
-  orbits look like horseshoes). On a phone-width screen the side panels
-  stack a vector's three components and scroll sideways to any row that
-  still will not fit.
+  Routh stability, says why L4 and L5 hold (hilltops that the Coriolis
+  force makes stable) and how fast a probe leaves L1, L2 and L3 (the
+  doubling time at each, for the chosen pair), notes where the points
+  appear in the Solar System, and toggles the overlay and the co-rotating
+  frame (in which trails are drawn too, so Trojans trace tadpoles and
+  horseshoe orbits look like horseshoes). On a phone-width screen the
+  side panels stack a vector's three components and scroll sideways to
+  any row that still will not fit.
 * **Right panel:** projectile mode. Either an arrival from infinity (set
   `v∞`, `b`, mass, material, approach direction and which side of the
   system to pass on; the two-body periapsis and deflection are predicted
@@ -447,7 +450,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 121 unit tests, among them:
+`cargo test --workspace` runs 123 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -466,6 +469,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
   both forms of Kepler's equation to 1e-12.
 * **Solar System preset periods** match `a^{3/2}` for all eight planets.
+* **Lagrange points** are equilibria of the co-rotating frame for mass
+  ratios from 1e-3 to 1:2; the collinear points' growth rates equal those
+  of the integrated linearised motion to 0.1 % and reach the small-μ
+  limits (2.508 n at L1 and L2, `sqrt(21μ/8) n` at L3).
 * **Hyperbolic injection** has exactly the requested energy and angular
   momentum; the analytic time and point of periapsis agree with a numerical
   integration; a single-body flyby is classified *ejected* with the Rutherford
@@ -534,5 +541,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   Step button logs the merger it steps into and records the energy error,
   mass units read as names, the Barycentre button carries the trails, the
   view's centre and the launch point along with the bodies, a wheel fling
-  of any size leaves the zoom positive, and the scenario's description is
-  shown under the top bar and stays through Reset.
+  of any size leaves the zoom positive, the scenario's description is
+  shown under the top bar and stays through Reset, and the Lagrange panel
+  quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3).

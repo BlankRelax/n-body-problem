@@ -379,6 +379,28 @@ pub fn collinear_lagrange_points(mu: f64) -> [f64; 3] {
     [bisect(-mu + eps, 1.0 - mu - eps), bisect(1.0 - mu + eps, 3.0 - mu), bisect(-3.0 - mu, -mu - eps)]
 }
 
+/// Growth rate of the unstable mode at a collinear Lagrange point, in units
+/// of the pair's mean motion `n`. Linearised about a point `x` on the axis
+/// (barycentric units, as `collinear_lagrange_points` returns them), the
+/// motion in the frame turning with the pair obeys
+///
+/// ```text
+/// ξ'' − 2η' = (1 + 2c) ξ,   η'' + 2ξ' = (1 − c) η,
+/// c = (1−μ)/|x+μ|³ + μ/|x−1+μ|³,
+/// ```
+///
+/// whose characteristic equation `λ⁴ + (2 − c) λ² + (1 + 2c)(1 − c) = 0`
+/// has exactly one real positive root, because `c > 1` at all three
+/// points: they are saddles, and a displacement grows as `e^{λ n t}`. In
+/// the small-μ limit `λ = sqrt(1 + sqrt(28)) ≈ 2.508` at L1 and L2 and
+/// `λ ≈ sqrt(21μ/8)` at L3, which is why L3 is the slowest to let go.
+pub fn collinear_lagrange_growth_rate(mu: f64, x: f64) -> f64 {
+    let c = (1.0 - mu) / (x + mu).abs().powi(3) + mu / (x - 1.0 + mu).abs().powi(3);
+    let b = 2.0 - c;
+    let q = (1.0 + 2.0 * c) * (1.0 - c);
+    (0.5 * (-b + (b * b - 4.0 * q).sqrt())).max(0.0).sqrt()
+}
+
 /// The five Lagrange points of a primary (`r1`, `m1`) and a secondary (`r2`,
 /// `m2`) on a circular orbit whose angular-momentum direction is `normal`.
 /// Returned in order: L1 (between the two), L2 (beyond the secondary), L3
@@ -555,6 +577,49 @@ mod tests {
         assert!(((1.0 - mu - l1) / hill - 1.0).abs() < 0.05, "{l1}");
         assert!(((l2 - 1.0 + mu) / hill - 1.0).abs() < 0.05, "{l2}");
         assert!((l3 - (-1.0 - 5.0 * mu / 12.0)).abs() < 1e-6, "{l3}");
+    }
+
+    /// The collinear points are saddles. The growth rate must be that of
+    /// the linearised motion itself (integrated here, with no eigenvalue
+    /// algebra in common with the function), and it must reach the known
+    /// limits: `sqrt(1 + sqrt(28)) n` at L1 and L2, `sqrt(21μ/8) n` at L3.
+    #[test]
+    fn collinear_points_are_saddles_with_the_known_growth_rates() {
+        let mu = 1e-5;
+        let [l1, l2, l3] = collinear_lagrange_points(mu);
+        let hill = (1.0f64 + 28.0f64.sqrt()).sqrt();
+        assert!((collinear_lagrange_growth_rate(mu, l1) / hill - 1.0).abs() < 0.02, "L1 {}", collinear_lagrange_growth_rate(mu, l1));
+        assert!((collinear_lagrange_growth_rate(mu, l2) / hill - 1.0).abs() < 0.02, "L2 {}", collinear_lagrange_growth_rate(mu, l2));
+        let l3_rate = collinear_lagrange_growth_rate(mu, l3);
+        assert!((l3_rate / (21.0 * mu / 8.0).sqrt() - 1.0).abs() < 0.02, "L3 {l3_rate}");
+
+        // Integrate ξ'' − 2η' = (1 + 2c) ξ, η'' + 2ξ' = (1 − c) η from a generic
+        // nudge (n = 1): once the growing mode dominates, the displacement
+        // over a further interval T grows by e^{λT}.
+        let mu = 1e-3;
+        for (k, x, t1, t2) in [(1, collinear_lagrange_points(mu)[0], 10.0, 20.0), (3, collinear_lagrange_points(mu)[2], 200.0, 300.0)] {
+            let c = (1.0 - mu) / (x + mu).abs().powi(3) + mu / (x - 1.0 + mu).abs().powi(3);
+            let f = |s: [f64; 4]| [s[2], s[3], (1.0 + 2.0 * c) * s[0] + 2.0 * s[3], (1.0 - c) * s[1] - 2.0 * s[2]];
+            let dt = 1e-3;
+            let mut s = [1e-9, 0.0, 0.0, 0.0];
+            let mut t = 0.0;
+            let size = |s: [f64; 4]| (s[0] * s[0] + s[1] * s[1]).sqrt();
+            let mut at_t1 = 0.0;
+            while t < t2 - 0.5 * dt {
+                let k1 = f(s);
+                let k2 = f(std::array::from_fn(|i| s[i] + 0.5 * dt * k1[i]));
+                let k3 = f(std::array::from_fn(|i| s[i] + 0.5 * dt * k2[i]));
+                let k4 = f(std::array::from_fn(|i| s[i] + dt * k3[i]));
+                s = std::array::from_fn(|i| s[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]));
+                t += dt;
+                if (t - t1).abs() < 0.5 * dt {
+                    at_t1 = size(s);
+                }
+            }
+            let measured = (size(s) / at_t1).ln() / (t2 - t1);
+            let predicted = collinear_lagrange_growth_rate(mu, x);
+            assert!((measured / predicted - 1.0).abs() < 1e-3, "L{k}: integrated {measured}, predicted {predicted}");
+        }
     }
 
     #[test]

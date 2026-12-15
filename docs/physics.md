@@ -265,9 +265,22 @@ the osculating circular problem), and `corotating_velocity` gives the
 velocity `v_cm + ω × (r − r_cm)` that parks a test mass there. L4/L5 are
 linearly stable for `μ < (1 − sqrt(23/27))/2 ≈ 0.0385` (Routh); the
 `lagrange_points` preset checks this numerically for the Sun–Jupiter pair
-and watches the collinear probes leave. The GUI draws L1–L5 for a chosen
-pair and can turn the view with it, which is the frame in which tadpole and
-horseshoe orbits (`co-orbital` preset) take their shapes.
+and watches the collinear probes leave. L4 and L5 are maxima of the
+effective potential, not minima: a displaced body starts to roll away and
+the Coriolis term `2ω × v` of the rotating frame bends its path into a
+loop about the point, which only closes while `μ` is small. The collinear
+points are saddles. Linearised about a point `x` on the axis, the motion
+obeys `ξ'' − 2η' = (1 + 2c) ξ`, `η'' + 2ξ' = (1 − c) η` with
+`c = (1−μ)/|x+μ|³ + μ/|x−1+μ|³`, so a displacement grows as `e^{λnt}`
+with `λ` the positive root of `λ⁴ + (2 − c)λ² + (1 + 2c)(1 − c) = 0`
+(`collinear_lagrange_growth_rate`; `c > 1` at all three points, so the
+root exists). In the small-`μ` limit `λ = sqrt(1 + sqrt(28)) ≈ 2.508` at
+L1 and L2 and `λ ≈ sqrt(21μ/8)` at L3; for the Sun–Jupiter pair the exact
+values give e-folding times of 0.70, 0.80 and 38 years at L1, L2 and L3
+(doubling times 0.49, 0.56 and 26 years, which the GUI quotes). The GUI
+draws L1–L5 for a chosen pair and can turn the view with it, which is the
+frame in which tadpole and horseshoe orbits (`co-orbital` preset) take
+their shapes.
 
 ## 6. Projectile mode (`projectile.rs`)
 
