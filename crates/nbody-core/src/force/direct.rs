@@ -42,7 +42,12 @@ fn kernel<const STATS: bool>(pos: &[Vec3], mass: &[f64], g: f64, softening: f64,
             ai += d * (g * mass[j] * inv_r3);
             out[j] -= d * (g * mi * inv_r3);
             if STATS {
-                max_inv_t2 = max_inv_t2.max(inv_r3 * (mi + mass[j]));
+                // A compare rather than `f64::max`, whose NaN handling costs
+                // several instructions per pair; a NaN simply never wins.
+                let inv_t2 = inv_r3 * (mi + mass[j]);
+                if inv_t2 > max_inv_t2 {
+                    max_inv_t2 = inv_t2;
+                }
             }
         }
         out[i] += ai;

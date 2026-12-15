@@ -54,17 +54,49 @@ impl ForceMethod {
         }
     }
 
-    /// [`accelerations`](Self::accelerations), also returning the pair
-    /// statistics the direct kernel gathers in passing. The tree does not
-    /// visit every pair and returns `None`.
-    pub fn accelerations_with_stats(&self, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, out: &mut Vec<Vec3>) -> Option<PairStats> {
+    /// [`accelerations`](Self::accelerations) for a caller that evaluates
+    /// repeatedly: the tree is rebuilt in the workspace's arena, so nothing
+    /// is allocated once it has grown to size, and when the workspace asks
+    /// for them the direct kernel returns the pair statistics it gathers in
+    /// passing (the tree does not visit every pair and returns `None`).
+    pub fn evaluate(
+        &self,
+        workspace: &mut ForceWorkspace,
+        pos: &[Vec3],
+        mass: &[f64],
+        g: f64,
+        softening: f64,
+        out: &mut Vec<Vec3>,
+    ) -> Option<PairStats> {
         match *self {
-            ForceMethod::Direct => Some(direct::accelerations_with_stats(pos, mass, g, softening, out)),
-            ForceMethod::BarnesHut { .. } => {
-                self.accelerations(pos, mass, g, softening, out);
+            ForceMethod::Direct if workspace.pair_stats => Some(direct::accelerations_with_stats(pos, mass, g, softening, out)),
+            ForceMethod::Direct => {
+                direct::accelerations(pos, mass, g, softening, out);
+                None
+            }
+            ForceMethod::BarnesHut { theta } => {
+                barnes_hut::accelerations_with(&mut workspace.tree, pos, mass, g, softening, theta, out);
                 None
             }
         }
+    }
+}
+
+/// What a caller that evaluates the force repeatedly keeps between
+/// evaluations ([`ForceMethod::evaluate`]): the tree's arena and traversal
+/// stack, and whether the direct kernel should gather [`PairStats`] for the
+/// adaptive time-step policy (a few per cent of the kernel's time, so it is
+/// only asked for when a policy will read them).
+#[derive(Debug, Clone, Default)]
+pub struct ForceWorkspace {
+    /// Gather pair statistics in the direct kernel.
+    pub pair_stats: bool,
+    tree: barnes_hut::Scratch,
+}
+
+impl ForceWorkspace {
+    pub fn new() -> ForceWorkspace {
+        ForceWorkspace::default()
     }
 }
 

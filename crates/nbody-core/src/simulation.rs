@@ -104,6 +104,8 @@ pub struct Simulation {
     /// step, when that evaluation was at the current positions (the
     /// accelerations in `state` are then valid too); `None` otherwise.
     pair_stats: Option<force::PairStats>,
+    /// The tree's arena and traversal stack, kept between evaluations.
+    workspace: force::ForceWorkspace,
     /// System generation, `G` and softening that `state` (and the
     /// accelerations it caches for the next kick) was built under. `g` and
     /// `softening` are public fields, so writing them does not bump the
@@ -144,6 +146,7 @@ impl Simulation {
             radius: Vec::new(),
             scanner: collision::PairScanner::new(),
             pair_stats: None,
+            workspace: force::ForceWorkspace::new(),
             synced: None,
             steps: 0,
             force_evaluations: 0,
@@ -281,15 +284,11 @@ impl Simulation {
         let mut evals = 0u64;
         // Only the adaptive policy wants the pair statistics (and only from
         // the last evaluation, so each one overwrites the previous).
-        let want_stats = matches!(self.config.timestep, TimestepPolicy::Adaptive { .. });
+        self.workspace.pair_stats = matches!(self.config.timestep, TimestepPolicy::Adaptive { .. });
+        let workspace = &mut self.workspace;
         let mut last_stats = None;
         self.integrator.step(&mut self.state, dt, &mut |p: &[Vec3], out: &mut Vec<Vec3>| {
-            last_stats = if want_stats {
-                force.accelerations_with_stats(p, mass, g, eps, out)
-            } else {
-                force.accelerations(p, mass, g, eps, out);
-                None
-            };
+            last_stats = force.evaluate(workspace, p, mass, g, eps, out);
             evals += 1;
         });
         self.force_evaluations += evals;

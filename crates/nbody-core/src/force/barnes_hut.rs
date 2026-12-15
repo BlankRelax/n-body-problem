@@ -1,12 +1,13 @@
 //! Barnes–Hut octree (Barnes & Hut, *Nature* 324, 446, 1986).
 //!
-//! The tree is rebuilt from scratch for every force evaluation (building is
-//! O(N log N) and cheap next to the traversal). Nodes are stored in a flat
-//! arena; the eight children of a node occupy consecutive slots so a node
-//! only stores the index of its first child. Bodies that fall into the same
-//! leaf past the maximum depth (coincident or nearly so) are kept in an
-//! intrusive linked list and summed directly, so the tree never recurses
-//! infinitely.
+//! The tree is rebuilt for every force evaluation (building is O(N log N)
+//! and cheap next to the traversal), in an arena that the caller keeps from
+//! one evaluation to the next ([`Scratch`]) so that nothing is allocated
+//! once it has grown to size. Nodes are stored in that flat arena; the eight
+//! children of a node occupy consecutive slots so a node only stores the
+//! index of its first child. Bodies that fall into the same leaf past the
+//! maximum depth (coincident or nearly so) are kept in an intrusive linked
+//! list and summed directly, so the tree never recurses infinitely.
 //!
 //! The multipole acceptance criterion is the classic `s / d < θ` with `s`
 //! the node width and `d` the distance to the node's centre of mass; only
@@ -46,11 +47,27 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Octree {
     nodes: Vec<Node>,
     /// `next[b]` links bodies sharing a leaf.
     next: Vec<u32>,
+}
+
+/// What a caller keeps between evaluations: the tree's arena and the
+/// traversal stack. Both grow to the size the system needs on the first
+/// evaluation and are reused unchanged afterwards.
+#[derive(Debug, Clone, Default)]
+pub struct Scratch {
+    tree: Octree,
+    stack: Vec<u32>,
+}
+
+impl Scratch {
+    /// The tree as the last evaluation left it.
+    pub fn tree(&self) -> &Octree {
+        &self.tree
+    }
 }
 
 #[inline]
@@ -59,7 +76,21 @@ fn octant(centre: Vec3, p: Vec3) -> usize {
 }
 
 impl Octree {
+    /// An empty tree with no arena; [`rebuild`](Self::rebuild) fills it.
+    pub fn new() -> Octree {
+        Octree::default()
+    }
+
+    /// Build the tree over `pos` and `mass` from scratch.
     pub fn build(pos: &[Vec3], mass: &[f64]) -> Octree {
+        let mut tree = Octree::new();
+        tree.rebuild(pos, mass);
+        tree
+    }
+
+    /// Rebuild the tree over `pos` and `mass`, reusing the arena of the
+    /// previous build (nothing is allocated once it is large enough).
+    pub fn rebuild(&mut self, pos: &[Vec3], mass: &[f64]) {
         let n = pos.len();
         let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let mut hi = -lo;
@@ -77,12 +108,18 @@ impl Octree {
             // Slight inflation so that points on the boundary are strictly inside.
             (c, (0.5 * extent * (1.0 + 1e-9)).max(f64::MIN_POSITIVE * 1e10).max(1e-300))
         };
-        let mut tree = Octree { nodes: Vec::with_capacity(2 * n + 1), next: vec![NONE; n] };
-        tree.nodes.push(Node::empty(centre, half));
+        self.nodes.clear();
+        // Every subdivision adds eight nodes and a random point set needs
+        // about half a subdivision per body, so the finished tree has about
+        // 4N nodes; room for them up front saves growing the arena mid-build.
+        self.nodes.reserve(4 * n + 8);
+        self.next.clear();
+        self.next.resize(n, NONE);
+        self.nodes.push(Node::empty(centre, half));
         for b in 0..n {
-            tree.insert(0, b, 0, pos, mass);
+            self.insert(0, b, 0, pos, mass);
         }
-        for node in &mut tree.nodes {
+        for node in &mut self.nodes {
             if node.mass > 0.0 {
                 node.com /= node.mass;
             } else if node.count > 0 {
@@ -90,7 +127,6 @@ impl Octree {
                 node.com = pos[node.body as usize];
             }
         }
-        tree
     }
 
     fn subdivide(&mut self, n: usize) -> u32 {
@@ -188,8 +224,13 @@ impl Octree {
                 let r2 = dist2 + eps2;
                 acc += d * (g * node.mass / (r2 * r2.sqrt()));
             } else {
+                // Empty children (about half of them, in a random cloud)
+                // are skipped here rather than pushed and popped.
                 for o in 0..8 {
-                    stack.push(node.first_child + o);
+                    let child = node.first_child + o;
+                    if self.nodes[child as usize].count > 0 {
+                        stack.push(child);
+                    }
                 }
             }
         }
@@ -197,18 +238,24 @@ impl Octree {
     }
 }
 
-/// Barnes–Hut accelerations of every body.
+/// Barnes–Hut accelerations of every body, with a tree built for the call.
 pub fn accelerations(pos: &[Vec3], mass: &[f64], g: f64, softening: f64, theta: f64, out: &mut Vec<Vec3>) {
+    accelerations_with(&mut Scratch::default(), pos, mass, g, softening, theta, out);
+}
+
+/// Barnes–Hut accelerations of every body, rebuilding the tree in
+/// `scratch`'s arena so that repeated evaluations allocate nothing.
+pub fn accelerations_with(scratch: &mut Scratch, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, theta: f64, out: &mut Vec<Vec3>) {
     let n = pos.len();
     out.clear();
     out.resize(n, Vec3::ZERO);
     if n < 2 {
         return;
     }
-    let tree = Octree::build(pos, mass);
-    let mut stack = Vec::with_capacity(64);
-    for i in 0..n {
-        out[i] = tree.acceleration_on(i, pos, mass, g, softening, theta, &mut stack);
+    let Scratch { tree, stack } = scratch;
+    tree.rebuild(pos, mass);
+    for (i, a) in out.iter_mut().enumerate() {
+        *a = tree.acceleration_on(i, pos, mass, g, softening, theta, stack);
     }
 }
 
@@ -270,6 +317,29 @@ mod tests {
         for (x, y) in a_bh.iter().zip(&a_d) {
             assert!((*x - *y).norm() <= 1e-12 * y.norm(), "{x:?} vs {y:?}");
         }
+    }
+
+    /// A tree rebuilt in a kept arena gives the same accelerations, to the
+    /// bit, as one built afresh, and once the arena and the traversal stack
+    /// have grown to the size the cloud needs, later evaluations (here one
+    /// on a rescaled cloud, whose tree differs, and one back on the
+    /// original) allocate nothing: the capacities do not change.
+    #[test]
+    fn a_reused_tree_matches_a_fresh_one_and_allocates_nothing() {
+        let (pos, mass) = cloud(2000, 4);
+        let moved: Vec<Vec3> = pos.iter().map(|p| *p * 1.1 + Vec3::new(0.3, -0.2, 0.1)).collect();
+        let mut scratch = Scratch::default();
+        let (mut fresh, mut reused) = (Vec::new(), Vec::new());
+        accelerations_with(&mut scratch, &pos, &mass, 1.0, 0.02, 0.5, &mut fresh);
+        assert!(scratch.tree.nodes.len() > 2 * pos.len(), "{} nodes", scratch.tree.nodes.len());
+        let capacities = (scratch.tree.nodes.capacity(), scratch.tree.next.capacity(), scratch.stack.capacity());
+        accelerations_with(&mut scratch, &moved, &mass, 1.0, 0.02, 0.5, &mut reused);
+        accelerations_with(&mut scratch, &pos, &mass, 1.0, 0.02, 0.5, &mut reused);
+        assert_eq!(reused, fresh);
+        assert_eq!((scratch.tree.nodes.capacity(), scratch.tree.next.capacity(), scratch.stack.capacity()), capacities);
+        accelerations(&pos, &mass, 1.0, 0.02, 0.5, &mut reused);
+        assert_eq!(reused, fresh);
+        assert_eq!(Octree::build(&pos, &mass).node_count(), scratch.tree().node_count());
     }
 
     #[test]

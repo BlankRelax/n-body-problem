@@ -125,7 +125,11 @@ hands the list straight to the resolver instead of scanning again.
 
 ## 3. Barnes–Hut tree (`force/barnes_hut.rs`)
 
-An octree is rebuilt at every force evaluation. Each node stores its total
+An octree is rebuilt at every force evaluation, in an arena the simulation
+keeps from one evaluation to the next (`force::ForceWorkspace`), sized for
+the roughly `4N` nodes a random cloud needs so that, once it has grown,
+nothing is allocated per evaluation; empty children are never put on the
+traversal stack. Each node stores its total
 mass and centre of mass; a body interacts with a node as a single monopole
 when the opening criterion `s / d < θ` holds (`s` the node width, `d` the
 distance to its centre of mass), otherwise the node's children are visited.
