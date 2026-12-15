@@ -96,8 +96,10 @@ pub struct Simulation {
     integrator: Box<dyn Integrator>,
     state: State,
     mass: Vec<f64>,
-    /// Body radii alongside `mass`, for the time-to-contact clamp.
+    /// Body radii alongside `mass`, for the overlap and time-to-contact scans.
     radius: Vec<f64>,
+    /// Scratch for those scans (the body order sorted by `x`).
+    scanner: collision::PairScanner,
     /// System generation, `G` and softening that `state` (and the
     /// accelerations it caches for the next kick) was built under. `g` and
     /// `softening` are public fields, so writing them does not bump the
@@ -136,6 +138,7 @@ impl Simulation {
             state: State::default(),
             mass: Vec::new(),
             radius: Vec::new(),
+            scanner: collision::PairScanner::new(),
             synced: None,
             steps: 0,
             force_evaluations: 0,
@@ -210,7 +213,8 @@ impl Simulation {
     ///
     /// When collisions are on, either policy's step is then shortened to the
     /// time-to-contact of the fastest-closing pair
-    /// ([`collision::time_to_contact`]), so that no pair can pass through
+    /// ([`collision::time_to_contact`], found by the sort-and-sweep scan of
+    /// [`collision::PairScanner`]), so that no pair can pass through
     /// each other between two end-of-step overlap checks. Neither policy
     /// knows about approach speed on its own: a fixed step is whatever the
     /// scenario says, and the adaptive step `η · t_dyn` depends on
@@ -233,7 +237,7 @@ impl Simulation {
         if self.config.collisions == CollisionMode::None {
             return dt;
         }
-        let contact = collision::time_to_contact(&self.state.pos, &self.state.vel, &self.radius);
+        let contact = self.scanner.time_to_contact(&self.state.pos, &self.state.vel, &self.radius, dt);
         if contact >= dt {
             return dt;
         }
@@ -270,10 +274,14 @@ impl Simulation {
         self.last_dt = dt;
 
         let mut new_events = Vec::new();
-        if self.config.collisions != CollisionMode::None && !collision::detect_overlaps(self.system.bodies()).is_empty() {
-            new_events = collision::resolve(&mut self.system, self.config.collisions);
-            for e in &new_events {
-                self.conservation.account_collision(e);
+        if self.config.collisions != CollisionMode::None {
+            // The state arrays hold the positions just written back to the bodies.
+            let pairs = self.scanner.overlaps(&self.state.pos, &self.radius);
+            if !pairs.is_empty() {
+                new_events = collision::resolve_pairs(&mut self.system, self.config.collisions, pairs);
+                for e in &new_events {
+                    self.conservation.account_collision(e);
+                }
             }
         }
         for t in &mut self.trackers {

@@ -178,7 +178,8 @@ pub fn time_to_contact(pos: &[Vec3], vel: &[Vec3], radius: &[f64]) -> f64 {
     best
 }
 
-/// Indices of all overlapping pairs.
+/// Indices of all overlapping pairs, `(i, j)` with `i < j`, in order of `i`
+/// then `j`.
 pub fn detect_overlaps(bodies: &[Body]) -> Vec<(usize, usize)> {
     let n = bodies.len();
     let mut out = Vec::new();
@@ -191,6 +192,108 @@ pub fn detect_overlaps(bodies: &[Body]) -> Vec<(usize, usize)> {
         }
     }
     out
+}
+
+/// Reusable scratch for the two pair scans a step makes over the
+/// integrator's structure-of-arrays state: which pairs overlap, and how soon
+/// the fastest-closing pair could touch.
+///
+/// Both are sort-and-sweep passes along `x`. The body indices are kept
+/// sorted by `x` between calls (the order barely changes from one step to
+/// the next, so re-sorting is close to linear), and for each body only the
+/// bodies within reach along `x` are examined: no pair further apart in `x`
+/// than the sum of their radii can overlap, and none further apart than that
+/// plus the distance the fastest pair could close within the horizon can
+/// touch in time. A well-separated system therefore costs O(N) per step
+/// instead of the `N(N−1)/2` tests of [`detect_overlaps`] and
+/// [`time_to_contact`], whose results the two methods reproduce exactly.
+#[derive(Debug, Clone, Default)]
+pub struct PairScanner {
+    /// Body indices sorted by `x`.
+    order: Vec<u32>,
+    pairs: Vec<(usize, usize)>,
+}
+
+impl PairScanner {
+    pub fn new() -> PairScanner {
+        PairScanner::default()
+    }
+
+    /// Sort the body indices by `x`, starting from the previous order.
+    fn sort(&mut self, pos: &[Vec3]) {
+        if self.order.len() != pos.len() {
+            self.order.clear();
+            self.order.extend(0..pos.len() as u32);
+        }
+        // `total_cmp` puts NaNs at the ends, where a sweep that stops at
+        // them cannot miss a real pair; `sort_by` is stable and close to
+        // linear on an almost sorted sequence.
+        self.order.sort_by(|&a, &b| pos[a as usize].x.total_cmp(&pos[b as usize].x));
+    }
+
+    /// Indices of all overlapping pairs: the list [`detect_overlaps`] gives
+    /// for bodies at these positions with these radii.
+    pub fn overlaps(&mut self, pos: &[Vec3], radius: &[f64]) -> &[(usize, usize)] {
+        self.sort(pos);
+        self.pairs.clear();
+        let r_max = radius.iter().copied().fold(0.0, f64::max);
+        for (k, &a) in self.order.iter().enumerate() {
+            let i = a as usize;
+            let (pi, ri) = (pos[i], radius[i]);
+            // No body further along x than this can touch body i.
+            let reach = ri + r_max;
+            for &b in &self.order[k + 1..] {
+                let j = b as usize;
+                if !(pos[j].x - pi.x < reach) {
+                    break;
+                }
+                let sum = ri + radius[j];
+                if pi.distance_sq(pos[j]) < sum * sum {
+                    self.pairs.push((i.min(j), i.max(j)));
+                }
+            }
+        }
+        self.pairs.sort_unstable();
+        &self.pairs
+    }
+
+    /// [`time_to_contact`] restricted to the pairs that could touch within
+    /// `horizon`: the same value when it is shorter than `horizon`, otherwise
+    /// some value no shorter than `horizon`. A pair whose gap exceeds
+    /// `horizon` times twice the fastest body's speed cannot close it in
+    /// time and is not examined.
+    pub fn time_to_contact(&mut self, pos: &[Vec3], vel: &[Vec3], radius: &[f64], horizon: f64) -> f64 {
+        let v_max = vel.iter().map(|v| v.norm_sq()).fold(0.0, f64::max).sqrt();
+        if !(v_max > 0.0) {
+            return f64::INFINITY; // nothing moves, so nothing closes
+        }
+        self.sort(pos);
+        let r_max = radius.iter().copied().fold(0.0, f64::max);
+        let closing = 2.0 * v_max * horizon;
+        let mut best = f64::INFINITY;
+        for (k, &a) in self.order.iter().enumerate() {
+            let i = a as usize;
+            let (pi, vi, ri) = (pos[i], vel[i], radius[i]);
+            let reach = ri + r_max + closing;
+            for &b in &self.order[k + 1..] {
+                let j = b as usize;
+                if !(pos[j].x - pi.x < reach) {
+                    break;
+                }
+                let r = pos[j] - pi;
+                let v = vel[j] - vi;
+                if r.dot(v) >= 0.0 {
+                    continue;
+                }
+                let sum = ri + radius[j];
+                let t = (r.norm() - sum).max(CONTACT_RESOLUTION * sum) / v.norm();
+                if t < best {
+                    best = t;
+                }
+            }
+        }
+        best
+    }
 }
 
 struct Contact {
@@ -316,15 +419,27 @@ fn bounce(system: &mut NBodySystem, i: usize, j: usize, c: &Contact, restitution
 /// system totals, so callers can separate the changes the collision model
 /// makes from integration error.
 pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEvent> {
+    if mode == CollisionMode::None {
+        return Vec::new();
+    }
+    resolve_pairs(system, mode, &detect_overlaps(system.bodies()))
+}
+
+/// [`resolve`] for a caller that has already found the overlapping `pairs`
+/// (as [`detect_overlaps`] lists them, for the system as it stands), so the
+/// scan is not repeated. After a merge, or a pass that bounced something,
+/// the overlaps are detected afresh until no approaching pair remains.
+pub fn resolve_pairs(system: &mut NBodySystem, mode: CollisionMode, pairs: &[(usize, usize)]) -> Vec<CollisionEvent> {
     let mut events = Vec::new();
     if mode == CollisionMode::None {
         return events;
     }
+    let mut fresh;
+    let mut pairs = pairs;
     // Repeat until no approaching overlaps remain (a merge can create new overlaps).
     for _pass in 0..16 {
-        let pairs = detect_overlaps(system.bodies());
         let mut acted = false;
-        for (i, j) in pairs {
+        for &(i, j) in pairs {
             if i >= system.len() || j >= system.len() {
                 break; // indices invalidated by a merge; re-detect
             }
@@ -372,6 +487,8 @@ pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEv
         if !acted {
             break;
         }
+        fresh = detect_overlaps(system.bodies());
+        pairs = &fresh;
     }
     events
 }
@@ -594,6 +711,50 @@ mod tests {
         let pos = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)];
         let vel = vec![Vec3::ZERO, Vec3::new(-4.0, 0.0, 0.0)];
         assert_relative_eq!(time_to_contact(&pos, &vel, &radius[..2]), CONTACT_RESOLUTION * 2.0 / 4.0, max_relative = 1e-12);
+    }
+
+    /// The sort-and-sweep scans must give exactly what the all-pairs
+    /// functions give: the same overlap list, and the same time to contact
+    /// whenever it is within the horizon. A cloud dense enough that dozens
+    /// of pairs overlap, scanned again after every body has moved so that
+    /// the kept order is re-sorted rather than built afresh.
+    #[test]
+    fn pair_scanner_reproduces_the_all_pairs_scans() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        let mut scanner = PairScanner::new();
+        let mut s = NBodySystem::new(1.0);
+        for k in 0..300 {
+            let p = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            let v = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            s.add(Body::uniform(format!("b{k}"), Material::Rock, rng.gen_range(0.1..10.0), p, v).unwrap());
+        }
+        let (mut pos, mut vel, mut mass) = (Vec::new(), Vec::new(), Vec::new());
+        let radius: Vec<f64> = s.bodies().iter().map(|b| b.radius()).collect();
+        let mut overlapping = 0;
+        for round in 0..4 {
+            s.fill_state(&mut pos, &mut vel, &mut mass);
+            let expected = detect_overlaps(s.bodies());
+            overlapping += expected.len();
+            assert_eq!(scanner.overlaps(&pos, &radius), &expected[..], "round {round}");
+            let full = time_to_contact(&pos, &vel, &radius);
+            assert!(full.is_finite());
+            for horizon in [0.5 * full, full, 2.0 * full, f64::INFINITY] {
+                let t = scanner.time_to_contact(&pos, &vel, &radius, horizon);
+                if full < horizon {
+                    assert_eq!(t, full, "round {round}, horizon {horizon}");
+                } else {
+                    assert!(t >= horizon, "round {round}, horizon {horizon}: {t}");
+                }
+            }
+            for b in s.bodies_mut() {
+                b.position += b.velocity * 0.05;
+            }
+        }
+        assert!(overlapping > 40, "only {overlapping} overlaps found over the rounds");
+        // Nothing moving: no pair is closing.
+        let still = vec![Vec3::ZERO; pos.len()];
+        assert_eq!(scanner.time_to_contact(&pos, &still, &radius, 1.0), f64::INFINITY);
     }
 
     #[test]
