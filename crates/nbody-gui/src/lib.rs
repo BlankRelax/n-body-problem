@@ -1511,7 +1511,8 @@ impl App {
                 self.selected = Some(id);
                 self.set_running(true);
                 let speed = self.fmt_speed(self.aim_velocity().norm());
-                self.log_line(format!("launched {} from {} at {speed}, heading {:.0}°", self.p_name, self.fmt_point(spawn), self.p_angle));
+                let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_else(|| self.p_name.clone());
+                self.log_line(format!("launched {name} from {} at {speed}, heading {:.0}°", self.fmt_point(spawn), self.p_angle));
             }
             Err(e) => self.error = Some(e.to_string()),
         }
@@ -1621,9 +1622,10 @@ impl App {
                             Ok(id) => {
                                 self.selected = Some(id);
                                 self.set_running(true);
+                                // A name already in use was given a number.
+                                let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_else(|| spec.name.clone());
                                 self.log_line(format!(
-                                    "launched {} (v∞ = {}, b = {})",
-                                    spec.name,
+                                    "launched {name} (v∞ = {}, b = {})",
                                     self.fmt_speed(spec.v_infinity),
                                     self.fmt_len(spec.impact_parameter)
                                 ));

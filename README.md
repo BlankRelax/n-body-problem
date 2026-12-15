@@ -331,7 +331,7 @@ nbody projectile <scenario|preset> [--v-inf] [--b] [--mass] [--radius] [--materi
                             [--distance] [--max-time] [--output traj.csv]
 nbody sweep <scenario|preset> --b lo:hi:n --v-inf lo:hi:n [--log-b] [--max-time] [--json out.json]
 nbody info <scenario|preset>       bodies, osculating elements, Hill radii, Roche limits, suggested dt
-nbody preset [name] [-o file]      list presets or write one out
+nbody preset [name [-o file]]      list presets or print / write one out
 nbody materials                    the material table
 nbody repl [scenario|preset]       interactive shell
 ```
@@ -346,6 +346,7 @@ shell Earth add 2e-5 ice            # add an icy shell
 circular Moon around Earth
 orbit Probe around Earth a=6e-5 e=0.3 i=28
 run 5                               # 5 time units
+dt 0.001                            # until set, dt is 1/1000 of the shortest orbit
 projectile vinf=2 b=0.4 mass=1e-9 material=ice dir=1,0,0
 outcome
 sweep vinf=0.5:2:4 b=0.1:3:30
@@ -470,7 +471,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 129 unit tests, among them:
+`cargo test --workspace` runs 136 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -550,7 +551,17 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   material, name and direction rather than dropping them; the command line
   is split like a shell's, so `show "Star 1"`, `set 'Star 1' name="Star
   One"` and `remove Star\ 2` reach the bodies whose names have spaces in
-  them, and an unclosed quote is refused.
+  them, and an unclosed quote is refused. `set` applies its properties in a
+  fixed order, so `mass=` and `radius=` together give exactly that mass and
+  radius whichever is typed first, an unknown key changes nothing, and a
+  rename onto a name in use is refused; `projectile material=ice` re-makes
+  the loaded projectile in ice at its mass instead of firing the loaded
+  one, and a second launch under the same name is numbered (`Rogue 2`) so
+  the saved file reloads; a shell that starts empty picks its step from
+  the bodies added (a thousandth of a year once the Earth orbits the Sun,
+  Mercury's thousandth once it is added) until `dt` or `adaptive` is
+  given; a geometric `b` range with a zero bound and `nbody preset -o file`
+  without a name are refused.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on

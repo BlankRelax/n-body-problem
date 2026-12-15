@@ -267,7 +267,19 @@ pub fn default_start_distance(system: &NBodySystem, mu: f64, v_inf: f64, b: f64)
     (10.0 * extent).max(100.0 * radius).max(3.0 * q).max(3.0 * b)
 }
 
-/// Create the projectile body on its incoming hyperbola and a tracker for it.
+/// `name` if no body has it yet, else `name 2`, `name 3`, ... (taken the
+/// way [`NBodySystem::find`] matches, without regard to case). A second
+/// projectile launched under the same name must not leave two bodies of
+/// one name, which a saved scenario would refuse to reload.
+fn unique_name(system: &NBodySystem, name: &str) -> String {
+    if system.find(name).is_none() {
+        return name.to_string();
+    }
+    (2..).map(|k| format!("{name} {k}")).find(|n| system.find(n).is_none()).expect("some suffix is free")
+}
+
+/// Create the projectile body on its incoming hyperbola and a tracker for
+/// it. A name already in use gets a numeric suffix (`unique_name`).
 pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId, ProjectileTracker), ProjectileError> {
     if system.is_empty() {
         return Err(ProjectileError::EmptySystem);
@@ -280,7 +292,7 @@ pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId
     let com = system.center_of_mass();
     let vcom = system.com_velocity();
     let original_ids = system.ids();
-    let body = Body::new(spec.name.clone(), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
+    let body = Body::new(unique_name(system, &spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let mut tracker = ProjectileTracker::new(system, id, original_ids, d, spec.v_infinity, spec.direction.normalized());
     tracker.update(system, &[]);
@@ -292,7 +304,8 @@ pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId
 /// it. The tracker's "incoming" excess speed is the one implied by the launch
 /// energy (zero when the launch is already bound), and an escape is declared
 /// once the projectile has receded beyond the larger of its launch distance
-/// and three times the system's extent.
+/// and three times the system's extent. A name already in use gets a
+/// numeric suffix.
 pub fn inject_at(
     system: &mut NBodySystem,
     name: impl Into<String>,
@@ -305,7 +318,7 @@ pub fn inject_at(
     }
     let extent = system.extent();
     let original_ids = system.ids();
-    let body = Body::new(name, structure, position, velocity).with_kind(BodyKind::Projectile);
+    let body = Body::new(unique_name(system, &name.into()), structure, position, velocity).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let idx = system.index_of(id).expect("just added");
     let (eps, r, v, _) = specific_energy_relative(system, idx).ok_or(ProjectileError::EmptySystem)?;
@@ -935,6 +948,23 @@ mod tests {
         let (r, v) = hyperbolic_approach_state(1.0, 1.0, 0.0, 10.0, Vec3::X, None).unwrap();
         assert_eq!(r, Vec3::new(-10.0, 0.0, 0.0));
         assert_relative_eq!(v.x, (1.0f64 + 0.2).sqrt(), max_relative = 1e-12);
+    }
+
+    /// A projectile under a name in use is numbered rather than duplicated:
+    /// a scenario with two bodies of one name will not build. The match is
+    /// case-insensitive, as `find` is.
+    #[test]
+    fn a_name_in_use_gets_a_number() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let proj = SphericalStructure::uniform_with_mass(Material::Rock, 1e-9).unwrap();
+        let spec = ProjectileSpec::new("p", proj.clone(), 1.0, 2.0).with_start_distance(60.0);
+        let (a, _) = inject(&mut s, &spec).unwrap();
+        let (b, _) = inject(&mut s, &spec).unwrap();
+        let (c, _) = inject_at(&mut s, "P", proj, Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 0.3, 0.0)).unwrap();
+        let name = |id: BodyId| s.get(id).unwrap().name.clone();
+        assert_eq!((name(a), name(b), name(c)), ("p".to_string(), "p 2".to_string(), "P 3".to_string()));
+        assert_eq!(s.len(), 4);
     }
 
     #[test]

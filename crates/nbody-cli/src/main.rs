@@ -74,10 +74,10 @@ enum Command {
         /// Projectile radius (length units).
         #[arg(long)]
         radius: Option<f64>,
-        /// Material name (iron, rock, ice, water, gas, plasma, carbon, regolith, rubber).
+        /// Material name (iron, rock, ice, water, gas, plasma, carbon, regolith, rubber); alone, it re-makes the scenario's projectile in that material at its mass.
         #[arg(long)]
         material: Option<String>,
-        /// Core material for a two-layer fit (needs --mass, --radius and --material).
+        /// Core material for a two-layer fit with --material as the mantle, at --mass and --radius or else the scenario projectile's.
         #[arg(long)]
         core: Option<String>,
         /// Approach direction x,y,z (velocity direction at infinity).
@@ -127,7 +127,8 @@ enum Command {
     /// List presets, or print / save one as a scenario file.
     Preset {
         name: Option<String>,
-        #[arg(long, short)]
+        /// Write the preset to this file instead of printing it (needs a name).
+        #[arg(long, short, requires = "name")]
         output: Option<PathBuf>,
     },
     /// List the built-in materials.
@@ -523,4 +524,18 @@ fn cmd_info(scenario: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `nbody preset -o file` without a name used to list the presets and
+    /// write nothing, without a word about the ignored flag.
+    #[test]
+    fn preset_output_needs_a_name() {
+        assert!(Cli::try_parse_from(["nbody", "preset", "-o", "out.toml"]).is_err());
+        assert!(Cli::try_parse_from(["nbody", "preset", "solar-system", "-o", "out.toml"]).is_ok());
+        assert!(Cli::try_parse_from(["nbody", "preset"]).is_ok());
+    }
 }

@@ -2,9 +2,9 @@
 
 use crate::report::{self, sig, Units};
 use anyhow::{anyhow, bail, Context, Result};
-use nbody_core::body::{Body, BodyKind};
+use nbody_core::body::{Body, BodyId, BodyKind};
 use nbody_core::collision::CollisionMode;
-use nbody_core::force::ForceMethod;
+use nbody_core::force::{self, ForceMethod};
 use nbody_core::integrator::IntegratorKind;
 use nbody_core::material::Material;
 use nbody_core::orbit::Elements;
@@ -30,6 +30,8 @@ a backslash keeps the character after it: show Kepler-16\ A.
              [pos=x,y,z] [vel=x,y,z] | [orbit=<around>,a[,e[,i[,raan[,argp[,nu]]]]]]
   remove <name>
   set <name> mass=<m> | radius=<r> | material=<mat> | pos=x,y,z | vel=x,y,z | name=<n> | kind=<k>
+             (material is applied first, then mass and radius, then the rest, whatever the
+             order typed; mass and radius together make a uniform body of exactly those)
   shell <name> add <thickness> <material>     add an outer shell
   shell <name> pop                            remove the outer shell
   circular <name> around <other>              circular orbit at the current distance
@@ -39,13 +41,16 @@ a backslash keeps the character after it: show Kepler-16\ A.
   step [n]                          advance n steps (default 1)
   run <duration>                    advance by a duration
   dt <value> | adaptive <eta>[,<dt_min>,<dt_max>]
+             (until one is given, dt is 1/1000 of the shortest orbit and is chosen again after each edit)
   integrator leapfrog|yoshida4|pefrl|rk4
   collisions none|merge|bounce|physical
   softening <length> | force direct|bh[,theta]
 
   projectile vinf=<v> b=<b> (mass=<m>|radius=<r>) [material=] [core=] [name=] [dir=x,y,z] [offset=x,y,z] [dist=<d>]
+             (what is not given comes from the scenario's [projectile] or the last launch; material=
+             alone re-makes that body in the material at its mass; a name already in use gets a number)
   outcome                           status of the latest projectile
-  sweep vinf=<lo>:<hi>:<n> b=<lo>:<hi>:<n> [maxtime=<t>] [log] [projectile options]
+  sweep vinf=<lo>:<hi>:<n> b=<lo>:<hi>:<n> [maxtime=<t>] [log] [projectile options]   (log: geometric b)
                                     outcome grid; each run starts from a copy of the current system
 
   materials | presets
@@ -79,6 +84,10 @@ pub struct Shell {
     pub description: String,
     pub projectile: Option<ProjectileSpec>,
     pub projectile_max_time: Option<f64>,
+    /// The fixed step was chosen from the shortest dynamical time rather
+    /// than given, and is chosen again after every edit of the system until
+    /// `dt` or `adaptive` fixes one.
+    pub auto_dt: bool,
     pub quiet: bool,
 }
 
@@ -162,7 +171,7 @@ fn parse_material(s: &str) -> Result<Material> {
     })
 }
 
-/// `lo:hi:n` → n values, linear or geometric.
+/// `lo:hi:n` → n values, linear or geometric (which needs positive bounds).
 pub fn parse_range(s: &str, log: bool) -> Result<Vec<f64>> {
     let parts: Vec<&str> = s.split(':').collect();
     match parts.len() {
@@ -174,13 +183,16 @@ pub fn parse_range(s: &str, log: bool) -> Result<Vec<f64>> {
             if n == 0 {
                 bail!("range count must be positive");
             }
+            if log && !(lo > 0.0 && hi > 0.0) {
+                bail!("geometric spacing needs positive bounds, got {lo}:{hi}");
+            }
             if n == 1 {
                 return Ok(vec![lo]);
             }
             Ok((0..n)
                 .map(|k| {
                     let t = k as f64 / (n - 1) as f64;
-                    if log && lo > 0.0 && hi > 0.0 {
+                    if log {
                         lo * (hi / lo).powf(t)
                     } else {
                         lo + (hi - lo) * t
@@ -202,6 +214,7 @@ impl Shell {
             description,
             projectile: built.projectile,
             projectile_max_time: built.projectile_max_time,
+            auto_dt: built.auto_dt,
             quiet: false,
         })
     }
@@ -350,6 +363,7 @@ impl Shell {
                 self.sim.reset_baseline();
                 let b = self.sim.system.get(id).unwrap();
                 println!("added {} ({}, R = {})", b.name, self.units.mass(b.mass()), self.units.len(b.radius()));
+                self.repick_dt();
             }
             "remove" | "rm" => {
                 let name = args.first().ok_or_else(|| anyhow!("remove <name>"))?;
@@ -357,27 +371,16 @@ impl Shell {
                 self.sim.system.remove(id);
                 self.sim.reset_baseline();
                 println!("removed {name}");
+                self.repick_dt();
             }
             "set" => {
                 let (pos, kv) = parse_kv(args);
                 let name = pos.first().ok_or_else(|| anyhow!("set <name> key=value ..."))?;
                 let id = self.body_id(name)?;
-                let b = self.sim.system.get_mut(id).unwrap();
-                for (k, v) in &kv {
-                    match k.as_str() {
-                        "mass" => b.set_mass(parse_f64(v, "mass")? * u.mass)?,
-                        "radius" => b.set_radius(parse_f64(v, "radius")? * u.length)?,
-                        "material" => b.set_material(parse_material(v)?)?,
-                        "pos" => b.position = parse_vec3(v, "pos")? * u.length,
-                        "vel" => b.velocity = parse_vec3(v, "vel")? * u.velocity(),
-                        "name" => b.name = v.clone(),
-                        "kind" => b.kind = BodyKind::parse(v).ok_or_else(|| anyhow!("unknown kind '{v}'"))?,
-                        other => bail!("unknown property '{other}'"),
-                    }
-                }
-                self.sim.reset_baseline();
+                self.set_properties(id, &kv)?;
                 let b = self.sim.system.get(id).unwrap();
                 print!("{}", report::body_detail(&self.sim.system, b, &self.units));
+                self.repick_dt();
             }
             "shell" => {
                 let name = args.first().ok_or_else(|| anyhow!("shell <name> add <thickness> <material> | pop"))?;
@@ -399,6 +402,7 @@ impl Shell {
                 self.sim.reset_baseline();
                 let b = self.sim.system.get(id).unwrap();
                 print!("{}", report::body_detail(&self.sim.system, b, &self.units));
+                self.repick_dt();
             }
             "circular" => {
                 if args.len() < 3 || !args[1].eq_ignore_ascii_case("around") {
@@ -409,6 +413,7 @@ impl Shell {
                 self.sim.system.set_circular_orbit(id, around, Vec3::Z)?;
                 self.sim.reset_baseline();
                 println!("{}", report::elements_table(&self.sim.system, Some(args[2]), &self.units));
+                self.repick_dt();
             }
             "orbit" => {
                 if args.len() < 3 || !args[1].eq_ignore_ascii_case("around") {
@@ -429,6 +434,7 @@ impl Shell {
                 self.sim.system.set_orbit(id, around, &el)?;
                 self.sim.reset_baseline();
                 println!("{}", report::elements_table(&self.sim.system, Some(args[2]), &self.units));
+                self.repick_dt();
             }
             "barycentre" | "barycenter" => {
                 self.sim.system.move_to_barycentre();
@@ -451,6 +457,7 @@ impl Shell {
                 let dt = parse_f64(args.first().ok_or_else(|| anyhow!("dt <value>"))?, "dt")? * u.time;
                 let policy = TimestepPolicy::Fixed { dt };
                 policy.validate().map_err(|e| anyhow!(e))?;
+                self.auto_dt = false;
                 self.sim.set_timestep(policy);
                 println!("fixed step {}", self.units.time(dt));
             }
@@ -461,6 +468,7 @@ impl Shell {
                 let dt_max = parts.get(2).map(|s| parse_f64(s, "dt_max")).transpose()?.unwrap_or(f64::INFINITY) * u.time;
                 let policy = TimestepPolicy::Adaptive { eta, dt_min, dt_max };
                 policy.validate().map_err(|e| anyhow!(e))?;
+                self.auto_dt = false;
                 self.sim.set_timestep(policy);
                 println!("adaptive steps: eta = {eta}");
             }
@@ -590,7 +598,16 @@ impl Shell {
         let structure = if kv.contains_key("mass") || kv.contains_key("radius") {
             self.structure_from_args(kv)?
         } else if let Some(b) = &base {
-            b.structure.clone()
+            // A material alone re-makes the base body in it at the same
+            // mass; with a core, at the same mass and radius.
+            let material = kv.get("material").map(|s| parse_material(s)).transpose()?;
+            let core = kv.get("core").map(|s| parse_material(s)).transpose()?;
+            match (material, core) {
+                (None, None) => b.structure.clone(),
+                (Some(mantle), None) => b.structure.with_material(mantle)?,
+                (Some(mantle), Some(core)) => structure::fit_two_layer(core, mantle, b.structure.mass(), b.structure.radius())?,
+                (None, Some(_)) => bail!("core=<mat> needs material=<mat> for the mantle"),
+            }
         } else {
             bail!("give mass=<m> or radius=<r> for the projectile");
         };
@@ -625,6 +642,98 @@ impl Shell {
             None => base.as_ref().and_then(|b| b.start_distance),
         };
         Ok(spec)
+    }
+
+    /// `set`'s properties, applied in a fixed order whatever order they
+    /// were typed in (a `HashMap` hands them over in a different order on
+    /// each run, and mass then radius is not radius then mass). Every value
+    /// is parsed first, so an unknown key or a bad number leaves the body
+    /// untouched; then the material; then mass and radius, both at once
+    /// making the body a uniform sphere of exactly that mass and radius in
+    /// its material (or the one given), one alone rescaling it
+    /// homologously; then position, velocity, name and kind. A new name
+    /// that another body already has is refused, as `add` refuses it.
+    fn set_properties(&mut self, id: BodyId, kv: &HashMap<String, String>) -> Result<()> {
+        let u = self.units.sys;
+        let (mut mass, mut radius, mut material) = (None, None, None);
+        let (mut position, mut velocity, mut new_name, mut kind) = (None, None, None, None);
+        for (k, v) in kv {
+            match k.as_str() {
+                "mass" => mass = Some(parse_f64(v, "mass")? * u.mass),
+                "radius" => radius = Some(parse_f64(v, "radius")? * u.length),
+                "material" => material = Some(parse_material(v)?),
+                "pos" => position = Some(parse_vec3(v, "pos")? * u.length),
+                "vel" => velocity = Some(parse_vec3(v, "vel")? * u.velocity()),
+                "name" => new_name = Some(v.clone()),
+                "kind" => kind = Some(BodyKind::parse(v).ok_or_else(|| anyhow!("unknown kind '{v}'"))?),
+                other => bail!("unknown property '{other}'"),
+            }
+        }
+        if let Some(n) = &new_name {
+            if n.is_empty() {
+                bail!("a body needs a name");
+            }
+            if self.sim.system.find(n).is_some_and(|other| other.id() != id) {
+                bail!("a body named '{n}' already exists");
+            }
+        }
+        let b = self.sim.system.get_mut(id).unwrap();
+        match (mass, radius) {
+            (Some(m), Some(r)) => {
+                let base = material.unwrap_or_else(|| b.material().clone());
+                let mut custom = Material::custom(base.name(), m / structure::sphere_volume(r), base.restitution());
+                if let Material::Custom { colour, .. } = &mut custom {
+                    *colour = base.colour();
+                }
+                b.set_structure(SphericalStructure::uniform_with_radius(custom, r)?);
+            }
+            (mass, radius) => {
+                if let Some(m) = material {
+                    b.set_material(m)?;
+                }
+                if let Some(m) = mass {
+                    b.set_mass(m)?;
+                }
+                if let Some(r) = radius {
+                    b.set_radius(r)?;
+                }
+            }
+        }
+        if let Some(p) = position {
+            b.position = p;
+        }
+        if let Some(v) = velocity {
+            b.velocity = v;
+        }
+        if let Some(n) = new_name {
+            b.name = n;
+        }
+        if let Some(k) = kind {
+            b.kind = k;
+        }
+        self.sim.reset_baseline();
+        Ok(())
+    }
+
+    /// While the step is the automatic one, choose it again from the
+    /// shortest two-body dynamical time, as `Scenario::build` does. A shell
+    /// that starts empty would otherwise keep a step of one whole time unit
+    /// (a year in the default units) whatever is added to it, and `run 1`
+    /// would cover an Earth orbit in a single step.
+    fn repick_dt(&mut self) {
+        if !self.auto_dt {
+            return;
+        }
+        let s = &self.sim.system;
+        let t = force::min_dynamical_time(&s.positions(), &s.masses(), s.g, s.softening);
+        if !t.is_finite() {
+            return;
+        }
+        let dt = 2.0 * std::f64::consts::PI * t / 1000.0;
+        if dt != self.sim.config().timestep.nominal_dt() {
+            self.sim.set_timestep(TimestepPolicy::Fixed { dt });
+            println!("step: dt = {} (1/1000 of the shortest orbit; `dt` or `adaptive` fixes it)", self.units.time(dt));
+        }
     }
 
     pub fn advance_with_progress(&mut self, duration: f64) {
@@ -752,6 +861,114 @@ mod tests {
         assert!(sh.execute("add \"Alpha C\" mass=0.1 orbit=\"Alpha A\",2").unwrap());
         assert!(sh.sim.system.find("Alpha C").is_some());
         assert!(sh.execute("shell 'Alpha C' add 0.001 ice").unwrap());
+    }
+
+    /// A geometric range needs positive bounds; it must not fall back to
+    /// linear spacing without a word.
+    #[test]
+    fn geometric_range_refuses_a_zero_bound() {
+        assert!(parse_range("0:5:10", true).is_err());
+        assert!(parse_range("-1:5:3", true).is_err());
+        assert_eq!(parse_range("0:5:6", false).unwrap(), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+        let r = parse_range("1:100:3", true).unwrap();
+        assert!((r[1] - 10.0).abs() < 1e-12, "{r:?}");
+    }
+
+    /// `set` applies its properties in a fixed order: mass and radius
+    /// together give exactly that mass and radius whichever is typed first,
+    /// an unknown key leaves the body untouched, and a rename onto a name
+    /// in use is refused.
+    #[test]
+    fn set_applies_properties_in_a_fixed_order_and_refuses_a_taken_name() {
+        for line in ["set Mars mass=1e-6 radius=1e-4", "set Mars radius=1e-4 mass=1e-6", "set Mars radius=1e-4 material=ice mass=1e-6"] {
+            let mut sh = shell("inner-solar-system");
+            let u = sh.units.sys;
+            assert!(sh.execute(line).unwrap(), "{line}");
+            let mars = sh.sim.system.find("Mars").unwrap();
+            assert!((mars.mass() / (1e-6 * u.mass) - 1.0).abs() < 1e-12, "{line}: mass {}", mars.mass());
+            assert!((mars.radius() / (1e-4 * u.length) - 1.0).abs() < 1e-12, "{line}: radius {}", mars.radius());
+        }
+        let mut sh = shell("inner-solar-system");
+        let (mass, radius) = {
+            let m = sh.sim.system.find("Mars").unwrap();
+            (m.mass(), m.radius())
+        };
+        assert!(sh.execute("set Mars mass=1e-6 colour=red").is_err(), "an unknown key");
+        let mars = sh.sim.system.find("Mars").unwrap();
+        assert_eq!((mars.mass(), mars.radius()), (mass, radius), "nothing applied before the unknown key was seen");
+        assert!(sh.execute("set Mars name=Earth").is_err(), "a name in use");
+        assert!(sh.execute("set Mars name=mars").unwrap(), "a change of case of its own name");
+        assert_eq!(sh.sim.system.find("Mars").unwrap().name, "mars");
+        assert!(sh.execute("set mars material=ice mass=1e-6").unwrap());
+        let mars = sh.sim.system.find("mars").unwrap();
+        assert_eq!(mars.structure().surface_material().name(), "ice");
+        assert!((mars.mass() / (1e-6 * sh.units.sys.mass) - 1.0).abs() < 1e-12);
+    }
+
+    /// `projectile material=ice` on a scenario with a `[projectile]` fires
+    /// an ice body of the loaded projectile's mass instead of silently
+    /// firing the loaded one; with a core it is fitted at that mass and
+    /// radius; a core alone has no mantle to fit.
+    #[test]
+    fn projectile_material_alone_remakes_the_loaded_projectile() {
+        let sh = shell("projectile-capture");
+        let base = sh.projectile.clone().unwrap();
+        let kv = |s: &str| parse_kv(&s.split_whitespace().collect::<Vec<_>>()).1;
+        let spec = sh.projectile_from_args(&kv("material=ice")).unwrap();
+        assert_eq!(spec.structure.surface_material().name(), "ice");
+        assert_eq!(spec.structure.layers().len(), 1);
+        assert!((spec.structure.mass() / base.structure.mass() - 1.0).abs() < 1e-12);
+        assert!(spec.structure.radius() > base.structure.radius(), "ice is lighter than the rock-iron fit");
+        let spec = sh.projectile_from_args(&kv("material=ice core=iron")).unwrap();
+        assert_eq!(spec.structure.layers().len(), 2);
+        assert!((spec.structure.mass() / base.structure.mass() - 1.0).abs() < 1e-12);
+        assert!((spec.structure.radius() / base.structure.radius() - 1.0).abs() < 1e-12);
+        assert!(sh.projectile_from_args(&kv("core=iron")).is_err());
+        let spec = sh.projectile_from_args(&kv("")).unwrap();
+        assert_eq!(spec.structure.layers(), base.structure.layers(), "nothing given, nothing changed");
+    }
+
+    /// A second projectile launched under the loaded name gets a numbered
+    /// one, so a `save` writes a file that reloads (two bodies of one name
+    /// are refused when a scenario is built).
+    #[test]
+    fn a_second_projectile_is_numbered_so_the_save_reloads() {
+        let mut sh = shell("projectile-capture");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("projectile name=Rogue").unwrap());
+        let names: Vec<&str> = sh.sim.system.bodies().iter().map(|b| b.name.as_str()).collect();
+        assert!(["Rogue", "Rogue 2", "Rogue 3"].iter().all(|n| names.contains(n)), "{names:?}");
+        let snap = Scenario::snapshot(&sh.sim.system, sh.sim.config(), &sh.units.spec, &sh.name, &sh.description).unwrap();
+        let again = Scenario::from_toml(&snap.to_toml().unwrap()).unwrap().build().unwrap();
+        assert_eq!(again.system.len(), sh.sim.system.len());
+    }
+
+    /// A shell that starts empty picks its step from the bodies added, as a
+    /// scenario without `dt` does, until `dt` or `adaptive` fixes one.
+    #[test]
+    fn an_empty_shell_picks_its_step_from_the_bodies_added() {
+        use nbody_core::units::YEAR;
+        let sc = Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() };
+        let mut sh = Shell::from_built(sc.build().unwrap(), "empty".into(), String::new()).unwrap();
+        sh.quiet = true;
+        let dt = |sh: &Shell| sh.sim.config().timestep.nominal_dt();
+        assert!(sh.auto_dt);
+        assert_eq!(dt(&sh), YEAR, "one whole time unit with nothing to go on");
+        sh.execute("add Sun mass=1").unwrap();
+        assert_eq!(dt(&sh), YEAR, "still no pair");
+        sh.execute("add Earth mass=3e-6 orbit=Sun,1").unwrap();
+        assert!((dt(&sh) / (YEAR / 1000.0) - 1.0).abs() < 1e-3, "a thousandth of the year: {}", dt(&sh));
+        sh.execute("add Mercury mass=1.7e-7 orbit=Sun,0.387").unwrap();
+        let mercury = 0.387f64.powf(1.5) * YEAR / 1000.0;
+        assert!((dt(&sh) / mercury - 1.0).abs() < 1e-3, "follows the shortest orbit: {}", dt(&sh));
+        sh.execute("remove Mercury").unwrap();
+        assert!((dt(&sh) / (YEAR / 1000.0) - 1.0).abs() < 1e-3, "and back: {}", dt(&sh));
+        sh.execute("dt 0.01").unwrap();
+        assert!(!sh.auto_dt);
+        sh.execute("add Venus mass=2.4e-6 orbit=Sun,0.723").unwrap();
+        assert!((dt(&sh) / (0.01 * YEAR) - 1.0).abs() < 1e-12, "a given step stays");
+        assert!(!shell("giant-impact").auto_dt, "a scenario with adaptive steps gave its own");
     }
 
     /// `sweep` builds its projectile from every option typed and leaves the

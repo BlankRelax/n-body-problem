@@ -289,6 +289,9 @@ pub struct Built {
     pub projectile: Option<ProjectileSpec>,
     pub projectile_max_time: Option<f64>,
     pub duration: Option<f64>,
+    /// The fixed step was chosen here, from the shortest dynamical time,
+    /// because the scenario gave neither `dt` nor `adaptive`.
+    pub auto_dt: bool,
 }
 
 impl Built {
@@ -460,6 +463,7 @@ impl Scenario {
             projectile,
             projectile_max_time,
             duration: self.simulation.duration.map(|d| d * u.time),
+            auto_dt: self.simulation.dt.is_none() && self.simulation.adaptive.is_none(),
         })
     }
 
