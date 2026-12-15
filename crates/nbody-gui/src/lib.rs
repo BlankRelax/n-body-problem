@@ -556,6 +556,10 @@ impl App {
     fn push_trails(&mut self) {
         self.last_trail_time = self.sim.system.time;
         if !self.show_trails {
+            // Shown again later, the trails start afresh instead of joining
+            // each body's last point from before to its new position with a
+            // straight line.
+            self.trails.clear();
             return;
         }
         let frame = self.frame();
@@ -2157,6 +2161,35 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
             });
             assert_eq!(app.sim.system.generation(), before);
+        }
+    }
+
+    /// Trails hidden while the simulation runs and then shown again must not
+    /// join each body's old trail to where it is now with a straight chord.
+    #[test]
+    fn trails_shown_again_start_afresh() {
+        let mut app = App::new();
+        let frame = 1.0 / 60.0;
+        for _ in 0..30 {
+            app.advance_frame(frame);
+        }
+        assert!(app.trails.values().any(|t| t.len() > 1));
+        app.show_trails = false;
+        for _ in 0..30 {
+            app.advance_frame(frame);
+        }
+        app.show_trails = true;
+        let shown_at: HashMap<BodyId, Vec3> = app.sim.system.bodies().iter().map(|b| (b.id(), b.position)).collect();
+        app.advance_frame(frame);
+        assert!(app.trails.values().any(|t| !t.is_empty()));
+        // Every trail point lies on the stretch travelled since the trails came back.
+        for b in app.sim.system.bodies() {
+            let start = shown_at[&b.id()];
+            let travelled = b.position.distance(start);
+            for p in app.trails.get(&b.id()).into_iter().flatten() {
+                let au = nbody_core::units::AU;
+                assert!(p.distance(start) <= 1.01 * travelled + 1.0, "{}: trail point {} au from the path", b.name, p.distance(start) / au);
+            }
         }
     }
 }
