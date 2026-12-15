@@ -53,6 +53,36 @@ impl ForceMethod {
             ForceMethod::BarnesHut { theta } => barnes_hut::accelerations(pos, mass, g, softening, theta, out),
         }
     }
+
+    /// [`accelerations`](Self::accelerations), also returning the pair
+    /// statistics the direct kernel gathers in passing. The tree does not
+    /// visit every pair and returns `None`.
+    pub fn accelerations_with_stats(&self, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, out: &mut Vec<Vec3>) -> Option<PairStats> {
+        match *self {
+            ForceMethod::Direct => Some(direct::accelerations_with_stats(pos, mass, g, softening, out)),
+            ForceMethod::BarnesHut { .. } => {
+                self.accelerations(pos, mass, g, softening, out);
+                None
+            }
+        }
+    }
+}
+
+/// Pair statistics the direct kernel gathers while it sums the forces, so
+/// that the adaptive time-step policy need not walk the pairs again.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PairStats {
+    /// `max_{i<j} (m_i + m_j) / (r_ij² + ε²)^{3/2}`, which is `1 / (G t_dyn²)`
+    /// of the tightest pair; zero when there is no pair.
+    pub max_inv_t2: f64,
+}
+
+impl PairStats {
+    /// The shortest two-body dynamical time, as [`min_dynamical_time`]
+    /// computes it from the positions (infinite when there is no pair).
+    pub fn min_dynamical_time(&self, g: f64) -> f64 {
+        1.0 / (g * self.max_inv_t2).sqrt()
+    }
 }
 
 /// Plummer-softened potential energy `−G Σ_{i<j} m_i m_j / sqrt(r² + ε²)`,
@@ -74,24 +104,28 @@ pub fn potential_energy(pos: &[Vec3], mass: &[f64], g: f64, softening: f64) -> f
 
 /// Shortest two-body dynamical time over all pairs,
 /// `min_{i<j} sqrt((r_ij² + ε²)^{3/2} / (G (m_i + m_j)))`, i.e. `1/ω` of the
-/// tightest local Kepler problem. Used by the adaptive time-step policy.
+/// tightest local Kepler problem. Used by the adaptive time-step policy
+/// when the force kernel has not already gathered it (see [`PairStats`]).
+///
+/// The pair loop minimises `t⁴ = r⁶ / m²` and takes the roots once at the
+/// end, so it costs one divide and no square root per pair.
 pub fn min_dynamical_time(pos: &[Vec3], mass: &[f64], g: f64, softening: f64) -> f64 {
     let n = pos.len();
     let eps2 = softening * softening;
-    let mut best = f64::INFINITY;
+    let mut best4 = f64::INFINITY;
     for i in 0..n {
         for j in (i + 1)..n {
             let r2 = pos[i].distance_sq(pos[j]) + eps2;
             let msum = mass[i] + mass[j];
             if r2 > 0.0 && msum > 0.0 {
-                let t2 = r2 * r2.sqrt() / (g * msum);
-                if t2 < best {
-                    best = t2;
+                let t4 = r2 * r2 * r2 / (msum * msum);
+                if t4 < best4 {
+                    best4 = t4;
                 }
             }
         }
     }
-    best.sqrt()
+    best4.sqrt().sqrt() / g.sqrt()
 }
 
 #[cfg(test)]
@@ -133,5 +167,34 @@ mod tests {
         let pos = vec![Vec3::ZERO, Vec3::X];
         let mass = vec![0.5, 0.5];
         assert!((min_dynamical_time(&pos, &mass, 1.0, 0.0) - 1.0).abs() < 1e-12);
+    }
+
+    /// The square-root-free loop must agree with the defining formula to
+    /// round-off, in SI magnitudes as well as in code units.
+    #[test]
+    fn dynamical_time_matches_its_definition_to_round_off() {
+        use crate::units::{AU, G_SI, M_EARTH, M_SUN};
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(9);
+        for (scale_r, scale_m, g, eps) in
+            [(1.0, 1.0, 1.0, 0.0), (1.0, 1.0, 2.5, 0.1), (AU, M_SUN, G_SI, 0.0), (AU, M_EARTH, G_SI, 1e-3 * AU)]
+        {
+            let pos: Vec<Vec3> = (0..30)
+                .map(|_| Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0)) * scale_r)
+                .collect();
+            let mass: Vec<f64> = (0..30).map(|_| rng.gen_range(0.01..1.0) * scale_m).collect();
+            let mut reference = f64::INFINITY;
+            for i in 0..pos.len() {
+                for j in (i + 1)..pos.len() {
+                    let r2 = pos[i].distance_sq(pos[j]) + eps * eps;
+                    reference = reference.min((r2.powf(1.5) / (g * (mass[i] + mass[j]))).sqrt());
+                }
+            }
+            let t = min_dynamical_time(&pos, &mass, g, eps);
+            assert!((t / reference - 1.0).abs() < 1e-12, "{t} vs {reference}");
+        }
+        // Massless pairs do not count; no pair at all means no limit.
+        assert_eq!(min_dynamical_time(&[Vec3::ZERO, Vec3::X], &[0.0, 0.0], 1.0, 0.0), f64::INFINITY);
+        assert_eq!(min_dynamical_time(&[], &[], 1.0, 0.0), f64::INFINITY);
     }
 }

@@ -100,6 +100,10 @@ pub struct Simulation {
     radius: Vec<f64>,
     /// Scratch for those scans (the body order sorted by `x`).
     scanner: collision::PairScanner,
+    /// Pair statistics gathered by the last force evaluation of the last
+    /// step, when that evaluation was at the current positions (the
+    /// accelerations in `state` are then valid too); `None` otherwise.
+    pair_stats: Option<force::PairStats>,
     /// System generation, `G` and softening that `state` (and the
     /// accelerations it caches for the next kick) was built under. `g` and
     /// `softening` are public fields, so writing them does not bump the
@@ -139,6 +143,7 @@ impl Simulation {
             mass: Vec::new(),
             radius: Vec::new(),
             scanner: collision::PairScanner::new(),
+            pair_stats: None,
             synced: None,
             steps: 0,
             force_evaluations: 0,
@@ -198,11 +203,19 @@ impl Simulation {
             self.radius.clear();
             self.radius.extend(self.system.bodies().iter().map(|b| b.radius()));
             self.state = State::new(pos, vel);
+            self.pair_stats = None;
             self.synced = Some(key);
         }
     }
 
     /// Time step the policy selects for the current state.
+    ///
+    /// The adaptive policy needs the shortest pairwise dynamical time. When
+    /// the last force evaluation of the previous step was at the present
+    /// positions (leapfrog and Yoshida end a step that way) and used direct
+    /// summation, that kernel gathered the statistic in passing
+    /// ([`force::PairStats`]) and no second pass over the pairs is made;
+    /// PEFRL, RK4 and the tree fall back to [`force::min_dynamical_time`].
     ///
     /// An adaptive step is never shorter than [`clock_resolution`] at the
     /// current time: during a near-singular encounter with `dt_min = 0` (the
@@ -227,7 +240,10 @@ impl Simulation {
         let dt = match self.config.timestep {
             TimestepPolicy::Fixed { dt } => dt,
             TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
-                let t = force::min_dynamical_time(&self.state.pos, &self.mass, self.system.g, self.system.softening);
+                let t = match self.pair_stats {
+                    Some(stats) if self.state.acc_valid => stats.min_dynamical_time(self.system.g),
+                    _ => force::min_dynamical_time(&self.state.pos, &self.mass, self.system.g, self.system.softening),
+                };
                 // `max`/`min` rather than `clamp`, which panics if a hand-made
                 // policy has dt_min > dt_max (`validate` reports that case).
                 let dt = if t.is_finite() { (eta * t).max(dt_min).min(dt_max) } else { dt_max };
@@ -263,11 +279,22 @@ impl Simulation {
         let force = self.config.force;
         let mass = &self.mass;
         let mut evals = 0u64;
+        // Only the adaptive policy wants the pair statistics (and only from
+        // the last evaluation, so each one overwrites the previous).
+        let want_stats = matches!(self.config.timestep, TimestepPolicy::Adaptive { .. });
+        let mut last_stats = None;
         self.integrator.step(&mut self.state, dt, &mut |p: &[Vec3], out: &mut Vec<Vec3>| {
-            force.accelerations(p, mass, g, eps, out);
+            last_stats = if want_stats {
+                force.accelerations_with_stats(p, mass, g, eps, out)
+            } else {
+                force.accelerations(p, mass, g, eps, out);
+                None
+            };
             evals += 1;
         });
         self.force_evaluations += evals;
+        // Valid accelerations mean the last evaluation was at the final positions.
+        self.pair_stats = if self.state.acc_valid { last_stats } else { None };
         self.system.write_state(&self.state.pos, &self.state.vel);
         self.system.time += dt;
         self.steps += 1;
@@ -547,6 +574,45 @@ mod tests {
             sim.step();
             fresh.step();
             assert!(same_state(&sim, &fresh), "{integrator}: set_force");
+        }
+    }
+
+    /// Leapfrog and Yoshida end a step with a force evaluation at the final
+    /// positions, so the adaptive policy takes its dynamical time from the
+    /// statistics that evaluation gathered instead of walking the pairs
+    /// again; PEFRL and RK4 (whose last evaluation is elsewhere) and the
+    /// tree (which does not visit every pair) fall back to the standalone
+    /// pass. Either way the step must be the one `min_dynamical_time` gives.
+    #[test]
+    fn adaptive_steps_reuse_the_force_kernel_pair_statistics() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(4);
+        let mut s = NBodySystem::new(1.0);
+        for k in 0..12 {
+            let p = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            let v = Vec3::new(rng.gen_range(-0.5..0.5), rng.gen_range(-0.5..0.5), rng.gen_range(-0.5..0.5));
+            s.add(Body::uniform(format!("b{k}"), Material::Rock, rng.gen_range(0.1..1.0), p, v).unwrap());
+        }
+        s.softening = 0.05;
+        let policy = TimestepPolicy::Adaptive { eta: 0.02, dt_min: 0.0, dt_max: 0.1 };
+        for force in [ForceMethod::Direct, ForceMethod::BarnesHut { theta: 0.5 }] {
+            for integrator in IntegratorKind::ALL {
+                let cfg = SimulationConfig { integrator, timestep: policy, force, collisions: CollisionMode::None };
+                let mut sim = Simulation::new(s.clone(), cfg);
+                let fused = force == ForceMethod::Direct && matches!(integrator, IntegratorKind::Leapfrog | IntegratorKind::Yoshida4);
+                for step in 0..20 {
+                    sim.step();
+                    assert_eq!(sim.pair_stats.is_some(), fused, "{force:?} {integrator}: step {step}");
+                    let t = force::min_dynamical_time(&sim.state.pos, &sim.mass, sim.system.g, sim.system.softening);
+                    let expected = (0.02 * t).min(0.1);
+                    let dt = sim.choose_dt();
+                    assert!((dt / expected - 1.0).abs() < 1e-12, "{force:?} {integrator}: step {step}: {dt} vs {expected}");
+                }
+                // An edit to the bodies drops the statistics along with the cached accelerations.
+                sim.system.bodies_mut()[0].velocity.x += 1.0;
+                sim.choose_dt();
+                assert!(sim.pair_stats.is_none());
+            }
         }
     }
 

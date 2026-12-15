@@ -89,6 +89,10 @@ impl State {
 pub trait Integrator: Send {
     fn kind(&self) -> IntegratorKind;
     /// Advance the state by `dt`.
+    ///
+    /// A scheme that leaves `s.acc_valid` set must have made its last call
+    /// of `accel` at the final positions: the driver takes the pair
+    /// statistics of that call as describing the state the step ends in.
     fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn);
 }
 

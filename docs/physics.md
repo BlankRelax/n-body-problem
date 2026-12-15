@@ -63,6 +63,18 @@ projectile mode it is far better than a fixed step that is either wasteful
 far away or unresolved at periapsis. The tests confirm the energy error of
 such runs stays at the 1e-8 level over a 120-year rogue-planet encounter.
 
+The dynamical time is a pair quantity, `1/t² = G (m_i + m_j) / (r_ij² +
+ε²)^{3/2}`, and the direct force kernel has `(r_ij² + ε²)^{-3/2}` in hand for
+every pair, so it gathers `max_{i<j} (m_i + m_j)/(r_ij² + ε²)^{3/2}` in
+passing (`force::PairStats`, one multiply and one compare per pair) and
+the policy reads `t_min = 1/sqrt(G · max)` from it. Leapfrog and Yoshida
+end each step with a force evaluation at the final positions, so for them
+an adaptive run costs no second pass over the pairs; PEFRL and RK4 (whose
+last evaluation is elsewhere) and the tree (which does not visit every
+pair) fall back to `force::min_dynamical_time`, itself written to
+minimise `t⁴ = r⁶/m²` with no square root per pair. The two agree to
+round-off (`adaptive_steps_reuse_the_force_kernel_pair_statistics`).
+
 The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
 falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
 head-on encounter with `dt_min = 0` the formula can otherwise ask for steps
