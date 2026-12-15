@@ -6,7 +6,8 @@
 // 2. generates the JavaScript bindings with wasm-bindgen,
 // 3. writes dist/ — a static site (index.html, the module, the stylesheet)
 //    that any web server can host, and that other sites embed by calling the
-//    module's exported `start(container)`,
+//    module's exported `start(container)` (`stop()` takes the simulator down
+//    again; `start` on a page that already has one stops that one first),
 // 4. writes dist-single/n-body-problem.html — one self-contained file with
 //    the WebAssembly inlined, which opens straight from disk in a browser.
 //
@@ -52,7 +53,11 @@ const page = readFileSync(join(WEB, 'index.html'), 'utf8')
     () => `<script type="module">
 ${glue}
 initSync({ module: Uint8Array.from(atob(${JSON.stringify(wasm)}), (c) => c.charCodeAt(0)) });
-start(document.getElementById('game'));
+start(document.getElementById('game')).catch((err) => {
+  console.error(err);
+  document.getElementById('game').textContent =
+    'The simulator could not start in this browser: it needs WebAssembly and WebGL2.';
+});
 </script>`,
   );
 rmSync(SINGLE, { recursive: true, force: true });

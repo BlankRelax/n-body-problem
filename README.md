@@ -87,9 +87,14 @@ node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-probl
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
-`start(container)`. `dist-single/n-body-problem.html` is one self-contained
-file that opens straight from disk. Pages with a Content-Security-Policy
-need `'wasm-unsafe-eval'` in `script-src`.
+`start(container)`. Its promise rejects if the browser has no WebGL2, and
+the container is then left as it was, so the page's own fallback text can
+show. `stop()` takes the simulator down again (listeners, animation loop,
+canvas), and `start` on a page that already has one stops that one first,
+so a page that swaps its content in place can start and stop it freely.
+`dist-single/n-body-problem.html` is one self-contained file that opens
+straight from disk. Pages with a Content-Security-Policy need
+`'wasm-unsafe-eval'` in `script-src`.
 
 ---
 

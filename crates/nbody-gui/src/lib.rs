@@ -2,7 +2,8 @@
 //!
 //! The same [`App`] runs in a desktop window (`run_native`, used by the
 //! `nbody-gui` binary) and, compiled to `wasm32-unknown-unknown`, inside a
-//! web page (`start`, exported through wasm-bindgen; see `scripts/build.mjs`).
+//! web page (`start` and `stop`, exported through wasm-bindgen; see
+//! `scripts/build.mjs`).
 //!
 //! Left panel: bodies (select, edit mass / radius / material / layers,
 //! place on orbits or at Lagrange points, add, delete). Right panel:
@@ -2122,11 +2123,35 @@ impl eframe::App for App {
 mod web {
     use super::App;
     use eframe::egui;
+    use std::cell::RefCell;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
 
     /// Class put on the host element while the simulator fills the page.
     const FILL_CLASS: &str = "nbody-fill";
+    /// Class put on the host element while the simulator is in it.
+    const HOST_CLASS: &str = "nbody-host";
+
+    /// The simulator that is running: its eframe runner (the only handle
+    /// that can take its listeners, animation-frame loop and WebGL context
+    /// down again), its canvas and the element that holds it.
+    struct Running {
+        runner: eframe::WebRunner,
+        canvas: web_sys::HtmlCanvasElement,
+        container: web_sys::HtmlElement,
+    }
+
+    thread_local! {
+        /// One simulator per page: `start` tears down the one before it, `stop` tears it down on request.
+        static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+    }
+
+    /// Take the canvas out of the container and the container's classes with it.
+    fn detach(canvas: &web_sys::HtmlCanvasElement, container: &web_sys::HtmlElement) {
+        canvas.remove();
+        let _ = container.class_list().remove_1(HOST_CLASS);
+        let _ = container.class_list().remove_1(FILL_CLASS);
+    }
 
     fn document() -> Option<web_sys::Document> {
         web_sys::window()?.document()
@@ -2183,20 +2208,25 @@ mod web {
     /// is created there and the app is drawn into it with WebGL2. The container
     /// gets the class `nbody-host`, and `nbody-host nbody-fill` while the
     /// simulator fills the page. The returned promise resolves once the app is
-    /// running and rejects (with a JS value) if the browser lacks WebGL2.
+    /// running and rejects (with a JS value) if the browser lacks WebGL2, in
+    /// which case the container is left as it was found, so the page's own
+    /// fallback text can take its place. A simulator already running on the
+    /// page (from an earlier `start`) is stopped first.
     #[wasm_bindgen]
     pub async fn start(container: web_sys::HtmlElement) -> Result<(), JsValue> {
         console_error_panic_hook::set_once();
+        stop();
         let document = web_sys::window().ok_or("no window")?.document().ok_or("no document")?;
         let canvas: web_sys::HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
         canvas.set_class_name("nbody-canvas");
         canvas.set_attribute("aria-label", "N-body simulation: orbit view and controls")?;
-        container.class_list().add_1("nbody-host")?;
+        container.class_list().add_1(HOST_CLASS)?;
         container.append_child(&canvas)?;
         let host = container.clone();
-        eframe::WebRunner::new()
+        let runner = eframe::WebRunner::new();
+        let started = runner
             .start(
-                canvas,
+                canvas.clone(),
                 eframe::WebOptions::default(),
                 Box::new(move |cc| {
                     // The page is dark whatever the system theme says.
@@ -2204,13 +2234,32 @@ mod web {
                     Ok(Box::new(App::new().with_host(host)))
                 }),
             )
-            .await?;
+            .await;
+        if let Err(e) = started {
+            // No WebGL2 (or no context): drop the listeners eframe had
+            // already installed and the canvas, and tell the caller.
+            runner.destroy();
+            detach(&canvas, &container);
+            return Err(e);
+        }
+        RUNNING.with(|r| *r.borrow_mut() = Some(Running { runner, canvas, container }));
         // eframe adds an off-screen <input> that relays keyboard input to the
         // canvas; give it a name so accessibility checks do not flag it.
         if let Ok(Some(agent)) = document.query_selector("body > input[autocapitalize=\"off\"]:not([aria-label])") {
             agent.set_attribute("aria-label", "Keyboard input for the N-body simulation")?;
         }
         Ok(())
+    }
+
+    /// Stop the simulator `start` started, if one is running: its event
+    /// listeners, animation-frame loop, keyboard relay and WebGL context are
+    /// released and its canvas leaves the container. Does nothing otherwise.
+    #[wasm_bindgen]
+    pub fn stop() {
+        if let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) {
+            running.runner.destroy();
+            detach(&running.canvas, &running.container);
+        }
     }
 }
 
