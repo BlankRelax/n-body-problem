@@ -316,7 +316,9 @@ max_time = 30.0
 ```
 
 `nbody preset <name> -o file.toml` writes any preset out as a starting point;
-the `scenarios/` directory holds all of them. `nbody run ... --save` and the
+the `scenarios/` directory holds all of them, written that way, and a test
+checks they still agree with the presets (`scripts/regen-scenarios.sh`
+rewrites them after a preset changes). `nbody run ... --save` and the
 shell's `save` command snapshot a live system with explicit states and
 layers; the saved file keeps the loaded scenario's description, suggested
 `duration`, `[projectile]` and `[view]` (converted if the shell's `units`
@@ -530,7 +532,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   outside [0, 1] is refused when it is built, naming the body and the
   property; a misspelt key in any table (`v_inf`, `intergrator`,
   `[simulaton]`, `eccentricity` in an orbit) is refused by name when it is
-  parsed, and every file in `scenarios/` loads and builds under that rule.
+  parsed, and every file in `scenarios/` loads and builds under that rule
+  and agrees, key for key, with the preset it was written from.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in

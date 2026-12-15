@@ -1174,6 +1174,47 @@ mod tests {
         }
     }
 
+    /// `scenarios/<name>.toml` is each preset written out (`nbody preset
+    /// <name> -o`), so a change to a preset must be followed by
+    /// `scripts/regen-scenarios.sh`. Every key of each file is compared
+    /// with the preset as it renders now; floats may differ by round-off
+    /// only (the files were written on another machine's libm).
+    #[test]
+    fn scenario_files_match_the_presets() {
+        fn same(path: &str, file: &toml::Value, preset: &toml::Value) -> Result<(), String> {
+            use toml::Value::{Array, Float, Table};
+            match (file, preset) {
+                (Float(a), Float(b)) if a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs()) => Ok(()),
+                (Array(a), Array(b)) if a.len() == b.len() => {
+                    a.iter().zip(b).enumerate().try_for_each(|(i, (x, y))| same(&format!("{path}[{i}]"), x, y))
+                }
+                (Table(a), Table(b)) => {
+                    for key in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
+                        match (a.get(key), b.get(key)) {
+                            (Some(x), Some(y)) => same(&format!("{path}.{key}"), x, y)?,
+                            (Some(_), None) => return Err(format!("{path}.{key} is in the file but not in the preset")),
+                            _ => return Err(format!("{path}.{key} is in the preset but not in the file")),
+                        }
+                    }
+                    Ok(())
+                }
+                (a, b) if a == b => Ok(()),
+                (a, b) => Err(format!("{path}: the file has {a}, the preset renders {b}")),
+            }
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        for (name, _) in NAMES {
+            let path = dir.join(format!("{name}.toml"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}; write it with `nbody preset {name} -o scenarios/{name}.toml`", path.display()));
+            let file: toml::Value = toml::from_str(&text).unwrap();
+            let rendered: toml::Value = toml::from_str(&preset(name).unwrap().to_toml().unwrap()).unwrap();
+            if let Err(e) = same(name, &file, &rendered) {
+                panic!("scenarios/{name}.toml has drifted from the preset ({e}); run scripts/regen-scenarios.sh");
+            }
+        }
+    }
+
     #[test]
     fn groups_cover_every_preset_once() {
         let mut seen = Vec::new();
