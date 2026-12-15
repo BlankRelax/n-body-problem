@@ -347,11 +347,12 @@ save my_system.toml
   run in the GUI is the same sequence of steps as `nbody run` with that dt);
   integrator; collision mode; time step or adaptive stepping; barycentre;
   fit view; labels; trails and the simulated time they span (each trail
-  holds up to 2500 points and all of them together up to 150,000, so a
-  200-body cluster's trails cover the same span with 750 points each; on
-  screen, points closer than half a point to the last one drawn are left
-  out); the Lagrange-point overlay and the co-rotating view, which turns by
-  the angle of the positions it draws; full screen (also F11; Esc leaves).
+  holds up to 2500 points; from sixty bodies upward they share a budget of
+  150,000, never falling below 64 each, so a 200-body cluster's trails cover
+  the same span with 750 points each; on screen, points closer than half a
+  point to the last one drawn are left out); the Lagrange-point overlay and
+  the co-rotating view, which turns by the angle of the positions it draws;
+  full screen (also F11; Esc leaves).
 * **Left panel:** the body list. Select one to edit its name, mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body, park it at one of the pair's
