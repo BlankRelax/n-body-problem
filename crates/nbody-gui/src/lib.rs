@@ -533,7 +533,22 @@ impl App {
         format!("{} {}", sig(m / self.units.length), self.unit_spec.length)
     }
     fn fmt_mass(&self, kg: f64) -> String {
-        format!("{} {}", sig(kg / self.units.mass), self.unit_spec.mass)
+        let n = sig(kg / self.units.mass);
+        let unit = self.mass_unit(n != "1");
+        format!("{n} {unit}")
+    }
+    /// The mass unit written out: the scenario's key is an adjective
+    /// ("solar", "earth") that reads oddly after a number or in brackets.
+    /// A symbol such as "kg" is kept as it is.
+    fn mass_unit(&self, plural: bool) -> String {
+        let (one, many) = match self.unit_spec.mass.trim().to_ascii_lowercase().as_str() {
+            "sun" | "solar" | "m_sun" | "msun" | "solar_mass" => ("solar mass", "solar masses"),
+            "earth" | "m_earth" | "mearth" | "earth_mass" => ("Earth mass", "Earth masses"),
+            "jupiter" | "m_jupiter" | "mjup" | "jupiter_mass" => ("Jupiter mass", "Jupiter masses"),
+            "moon" | "m_moon" | "lunar" | "lunar_mass" => ("lunar mass", "lunar masses"),
+            _ => return self.unit_spec.mass.clone(),
+        };
+        (if plural { many } else { one }).to_string()
     }
     fn fmt_time(&self, s: f64) -> String {
         format!("{} {}", sig(s / self.units.time), self.unit_spec.time)
@@ -578,9 +593,29 @@ impl App {
 
     /// The Step button: one whole step, from which the running target carries on.
     fn step_once(&mut self) {
+        let n_before = self.sim.collisions.len();
         self.sim.step();
         self.sim_target = self.sim.system.time;
         self.push_trails();
+        self.after_steps(n_before);
+    }
+
+    /// The books kept once the clock has moved, by a running frame and the
+    /// Step button alike: the collisions logged since the log held
+    /// `n_before` entries go to the event log, and the conservation error
+    /// is recorded for the sparkline and its maximum.
+    fn after_steps(&mut self, n_before: usize) {
+        if self.sim.collisions.len() > n_before {
+            for e in self.sim.collisions[n_before..].to_vec() {
+                self.log_line(format!("t = {}: {}", self.fmt_time(e.time), e.describe()));
+            }
+        }
+        let d = self.diagnostics();
+        let e = self.sim.conservation.record(&d) as f32;
+        self.energy_history.push_back(e);
+        while self.energy_history.len() > 600 {
+            self.energy_history.pop_front();
+        }
     }
 
     fn advance_frame(&mut self, real_dt: f64) {
@@ -594,19 +629,14 @@ impl App {
         self.sim_target = (self.sim_target + budget).min(now + budget);
         let target = self.sim_target;
         let trail_interval = self.trail_interval();
+        let n_before = self.sim.collisions.len();
         let mut steps = 0;
         while self.sim.system.time < target && steps < self.max_steps_per_frame {
             let dt = self.sim.choose_dt();
             if dt <= 0.0 {
                 break;
             }
-            let n_before = self.sim.collisions.len();
             self.sim.step_with(dt);
-            if self.sim.collisions.len() > n_before {
-                for e in self.sim.collisions[n_before..].to_vec() {
-                    self.log_line(format!("t = {}: {}", self.fmt_time(e.time), e.describe()));
-                }
-            }
             steps += 1;
             if self.sim.system.time - self.last_trail_time >= trail_interval {
                 self.push_trails();
@@ -614,12 +644,7 @@ impl App {
         }
         self.lagging = steps >= self.max_steps_per_frame;
         self.steps_last_frame = steps;
-        let d = self.diagnostics();
-        let e = self.sim.conservation.record(&d) as f32;
-        self.energy_history.push_back(e);
-        while self.energy_history.len() > 600 {
-            self.energy_history.pop_front();
-        }
+        self.after_steps(n_before);
     }
 
     fn push_trails(&mut self) {
@@ -801,7 +826,7 @@ impl App {
             ui.checkbox(&mut self.show_bodies, "bodies panel");
             ui.checkbox(&mut self.show_projectile, "projectile panel");
             let fs = self.is_fullscreen(ui.ctx());
-            let label = if fs { "⤡ Exit full screen (F11)" } else { "⛶ Full screen (F11)" };
+            let label = if fs { "⛶ Exit full screen (F11)" } else { "⛶ Full screen (F11)" };
             if ui.button(label).on_hover_text("fill the screen with the simulator; Esc or F11 brings the page back").clicked() {
                 let ctx = ui.ctx().clone();
                 self.set_fullscreen(&ctx, !fs);
@@ -913,13 +938,24 @@ impl App {
         self.log_line(format!("parked {} at L{}", self.sim.system.get(id).map(|b| b.name.as_str()).unwrap_or("?"), k + 1));
     }
 
+    /// Choose the primary of the Lagrange pair. Choosing the body that is
+    /// the secondary swaps the two, so the pair can be turned round in one
+    /// step instead of collapsing to one body, which the next frame would
+    /// replace with the two heaviest.
+    fn set_lagrange_primary(&mut self, p: Option<BodyId>) {
+        if p.is_some() && p == self.lagrange_secondary {
+            self.lagrange_secondary = self.lagrange_primary;
+        }
+        self.lagrange_primary = p;
+    }
+
     fn lagrange_ui(&mut self, ui: &mut egui::Ui) {
         ui.small("The five points where a small body keeps station with a pair of bodies on a circular orbit. L4 and L5 are stable when the secondary carries under 3.85% of the pair's mass; L1-L3 are saddle points.");
         ui.horizontal(|ui| {
             ui.label("primary");
             let mut p = self.lagrange_primary;
             self.body_combo(ui, "lag_primary", &mut p, None, false);
-            self.lagrange_primary = p;
+            self.set_lagrange_primary(p);
             ui.label("secondary");
             let mut s = self.lagrange_secondary;
             self.body_combo(ui, "lag_secondary", &mut s, self.lagrange_primary, false);
@@ -1015,12 +1051,13 @@ impl App {
                 rename = true;
             }
             ui.end_row();
-            ui.label(format!("mass [{}]", self.unit_spec.mass));
+            ui.label(format!("mass [{}]", self.mass_unit(true)));
             mass_changed =
-                drag(ui, &mut new_mass, 1e-30).on_hover_text("homologous rescaling: densities fixed, radius ∝ M^(1/3)").changed();
+                drag(ui, &mut new_mass, 1e-30).on_hover_text("homologous rescaling: densities fixed, radius scales as M^(1/3)").changed();
             ui.end_row();
             ui.label(format!("radius [{}]", self.unit_spec.length));
-            radius_changed = drag(ui, &mut new_radius, 1e-30).on_hover_text("homologous rescaling: densities fixed, mass ∝ R³").changed();
+            radius_changed =
+                drag(ui, &mut new_radius, 1e-30).on_hover_text("homologous rescaling: densities fixed, mass scales as R³").changed();
             ui.end_row();
             ui.label("material");
             material_changed = Self::material_combo(ui, ("mat", id), &mut new_material);
@@ -1081,7 +1118,7 @@ impl App {
         let body = self.sim.system.get(id).unwrap().clone();
         let s = body.structure();
         ui.label(format!(
-            "ρ̄ = {:.0} kg/m³   I/MR² = {:.3}   v_esc = {}   g = {:.3} m/s²",
+            "mean ρ = {:.0} kg/m³   I/MR² = {:.3}   v_esc = {}   g = {:.3} m/s²",
             s.mean_density(),
             s.inertia_factor(),
             self.fmt_speed(body.escape_velocity(self.sim.system.g)),
@@ -1200,7 +1237,7 @@ impl App {
             ui.label("name");
             ui.text_edit_singleline(&mut self.new_name);
             ui.end_row();
-            ui.label(format!("mass [{}]", self.unit_spec.mass));
+            ui.label(format!("mass [{}]", self.mass_unit(true)));
             drag(ui, &mut self.new_mass, 1e-30);
             ui.end_row();
             ui.label(format!("radius [{}] (0 = from density)", self.unit_spec.length));
@@ -1428,7 +1465,7 @@ impl App {
         } else {
             ui.small("An interloper arrives from infinity on the exact two-body hyperbola set by v∞ and the impact parameter b. The tracker then decides whether the system captures it, ejects it, or swallows it, and whether it kicked anyone else out.");
         }
-        let (ul, ut, um) = (self.unit_spec.length.clone(), self.unit_spec.time.clone(), self.unit_spec.mass.clone());
+        let (ul, ut, um) = (self.unit_spec.length.clone(), self.unit_spec.time.clone(), self.mass_unit(true));
         egui::Grid::new("proj").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("name");
             ui.text_edit_singleline(&mut self.p_name);
@@ -2558,5 +2595,60 @@ mod tests {
         show(&mut app);
         assert_eq!(app.sim.system.get(earth).unwrap().name, "Terra");
         assert_eq!(app.sim.system.generation(), generation);
+    }
+
+    /// Choosing the pair's secondary as its primary swaps the two, rather
+    /// than leaving a pair of one body for the next frame to replace with
+    /// the two heaviest.
+    #[test]
+    fn choosing_the_secondary_as_primary_swaps_the_pair() {
+        let mut app = App::new();
+        let (p, s) = app.lagrange_pair().map(|(p, s)| (p.id(), s.id())).expect("a pair");
+        app.set_lagrange_primary(Some(s));
+        assert_eq!((app.lagrange_primary, app.lagrange_secondary), (Some(s), Some(p)));
+        assert!(app.lagrange_pair().is_some());
+        let other = app.sim.system.bodies().iter().map(|b| b.id()).find(|&id| id != p && id != s).expect("a third body");
+        app.set_lagrange_primary(Some(other));
+        assert_eq!((app.lagrange_primary, app.lagrange_secondary), (Some(other), Some(p)));
+    }
+
+    /// The Step button keeps the same books as a running frame: a merger it
+    /// steps into is logged, and the energy history gains a sample a step.
+    #[test]
+    fn step_button_logs_collisions_and_records_energy() {
+        let mut app = App::new();
+        app.clear_all();
+        app.sim.set_collisions(CollisionMode::Merge);
+        let rock = SphericalStructure::uniform_with_radius(Material::Rock, 1.0e6).expect("structure");
+        // Two rocks whose surfaces are 2000 km apart, closing at 200 km/s: in contact within the first step.
+        app.sim.system.add(Body::new("Castor", rock.clone(), Vec3::new(-2.0e6, 0.0, 0.0), Vec3::new(1.0e5, 0.0, 0.0)));
+        app.sim.system.add(Body::new("Pollux", rock, Vec3::new(2.0e6, 0.0, 0.0), Vec3::new(-1.0e5, 0.0, 0.0)));
+        app.sim.reset_baseline();
+        let (lines, samples) = (app.log.len(), app.energy_history.len());
+        let mut steps = 0;
+        while app.sim.collisions.is_empty() && steps < 5 {
+            app.step_once();
+            steps += 1;
+        }
+        assert_eq!(app.sim.collisions.len(), 1, "{:?}", app.sim.collisions);
+        assert_eq!(app.log.len(), lines + 1);
+        let last = app.log.back().expect("a log line");
+        assert!(last.contains("Castor") && last.contains("Pollux") && last.contains("merged"), "{last}");
+        assert_eq!(app.energy_history.len(), samples + steps);
+    }
+
+    /// Mass units read as names, not as the scenario file's key.
+    #[test]
+    fn mass_units_read_as_names() {
+        let mut app = App::new();
+        assert_eq!(app.unit_spec.mass, "solar");
+        assert_eq!(app.mass_unit(true), "solar masses");
+        assert_eq!(app.fmt_mass(nbody_core::units::M_SUN), "1 solar mass");
+        assert_eq!(app.fmt_mass(2.0 * nbody_core::units::M_SUN), "2 solar masses");
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "Giant impact".into());
+        assert_eq!(app.mass_unit(true), "Earth masses");
+        app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth and Moon".into());
+        assert_eq!(app.mass_unit(true), "kg");
+        assert_eq!(app.fmt_mass(1.0), "1 kg");
     }
 }

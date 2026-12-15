@@ -353,7 +353,8 @@ save my_system.toml
   point to the last one drawn are left out); the Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
   full screen (also F11; Esc leaves).
-* **Left panel:** the body list. Select one to edit its name (a name typed
+* **Left panel:** the body list, with masses in the scenario's unit written
+  out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body, park it at one of the pair's
@@ -441,7 +442,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 115 unit tests, among them:
+`cargo test --workspace` runs 118 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -523,5 +524,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   carried over, capped frames leaving no backlog), the co-rotating view's
   turn is that of the positions the canvas draws, the 200-body Plummer
   cluster keeps 750 trail points per body and hands the painter no more
-  than it stores, and a name typed for a body is kept when the selection
-  moves on.
+  than it stores, a name typed for a body is kept when the selection moves
+  on, choosing the pair's secondary as Lagrange primary swaps the two, the
+  Step button logs the merger it steps into and records the energy error,
+  and mass units read as names.
