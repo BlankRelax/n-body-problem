@@ -28,10 +28,14 @@
 //! relative to the rest of the system,
 //!
 //! ```text
-//! ε = ½ |v − v_cm|² − Σ_j G m_j / |r − r_j|
+//! ε = ½ |v − v_cm|² − (M + m)/M · Σ_j G m_j / |r − r_j|
 //! ```
 //!
-//! and reports
+//! where `m` is the projectile's mass and `M = Σ_j m_j` the rest. The factor
+//! `(M + m)/M` makes ε the energy of the relative motion per unit reduced
+//! mass: for a single other body it is exactly `½ v_rel² − G(M + m)/r`, the
+//! quantity that is conserved along the approach hyperbola and that fixes
+//! the orbital elements the tracker reports (`μ = G(M + m)`). It reports
 //!
 //! * **Ejected** once ε > 0, the projectile is receding and has gone back
 //!   past its start distance (with the outgoing `v_∞` and deflection angle);
@@ -441,7 +445,15 @@ pub struct ProjectileTracker {
     last_radial_sign: i8,
 }
 
-/// Specific energy of body `idx` relative to all the other bodies.
+/// Specific energy of body `idx` relative to all the other bodies, with its
+/// position and velocity relative to their barycentre and their total mass.
+///
+/// The potential is scaled by `(m_rest + m)/m_rest`, so that for a single
+/// other body the result is the two-body relative energy
+/// `½ v_rel² − G(M + m)/r` (per unit reduced mass), consistent with the
+/// `μ = G(M + m)` the reported orbital elements use. Without the factor a
+/// massive interloper's ε would exceed the true relative energy by `G m/r`
+/// and could read as unbound while its elements were elliptic.
 fn specific_energy_relative(system: &NBodySystem, idx: usize) -> Option<(f64, Vec3, Vec3, f64)> {
     let bodies = system.bodies();
     let me = &bodies[idx];
@@ -468,7 +480,8 @@ fn specific_energy_relative(system: &NBodySystem, idx: usize) -> Option<(f64, Ve
     vcom /= m_rest;
     let r = me.position - com;
     let v = me.velocity - vcom;
-    Some((0.5 * v.norm_sq() + potential, r, v, m_rest))
+    let scale = (m_rest + me.mass()) / m_rest;
+    Some((0.5 * v.norm_sq() + scale * potential, r, v, m_rest))
 }
 
 impl ProjectileTracker {
@@ -958,6 +971,33 @@ mod tests {
 
     fn elements_from_launch(mu: f64, r: Vec3, v: Vec3) -> f64 {
         orbit::elements_from_state(mu, r, v).elements.a
+    }
+
+    /// The tracker's ε must be the energy of the relative motion, the one the
+    /// approach hyperbola was built with (`μ = G(M + m)`): at the start
+    /// distance it equals `½ v_∞²` exactly, however heavy the projectile.
+    /// Without the reduced-mass factor it would be off by `G m/d`, here a
+    /// third of `½ v_∞²`.
+    #[test]
+    fn tracker_energy_is_the_two_body_relative_energy() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let proj = SphericalStructure::uniform_with_mass(Material::Rock, 0.5).unwrap();
+        let (v_inf, b, d) = (0.3, 4.0, 10.0);
+        let spec = ProjectileSpec::new("heavy", proj, v_inf, b).with_start_distance(d);
+        let (id, tracker) = inject(&mut s, &spec).unwrap();
+        assert_relative_eq!(tracker.specific_energy, 0.5 * v_inf * v_inf, max_relative = 1e-9);
+        assert_relative_eq!(tracker.initial_specific_energy, 0.5 * v_inf * v_inf, max_relative = 1e-9);
+        // The same quantity, computed from the state by hand.
+        let (eps, r, v, m_rest) = specific_energy_relative(&s, s.index_of(id).unwrap()).unwrap();
+        assert_relative_eq!(m_rest, 1.0, max_relative = 1e-12);
+        let mu = s.g * (m_rest + s.get(id).unwrap().mass());
+        assert_relative_eq!(eps, 0.5 * v.norm_sq() - mu / r.norm(), max_relative = 1e-12);
+        assert_relative_eq!(r.norm(), d, max_relative = 1e-12);
+        // And it is the energy of the elements the tracker reports.
+        let el = tracker.current_elements(&s).unwrap();
+        assert_relative_eq!(el.specific_energy, eps, max_relative = 1e-12);
+        assert_relative_eq!(el.v_infinity.unwrap(), v_inf, max_relative = 1e-9);
     }
 
     #[test]

@@ -175,10 +175,17 @@ the same `v∞`. Only an exchange of energy with another body (a planet) can
 drive the specific energy
 
 ```
-ε = ½ |v − v_cm|² − Σ_j G m_j / |r − r_j|
+ε = ½ |v − v_cm|² − (M + m)/M · Σ_j G m_j / |r − r_j|
 ```
 
-negative. The tracker therefore
+negative, where `v_cm` is the velocity of the other bodies' barycentre, `M`
+their total mass and `m` the projectile's. The factor `(M + m)/M` makes ε
+the energy of the relative motion per unit reduced mass, which for a single
+other body is exactly `½ v_rel² − G(M + m)/r`: the quantity conserved along
+the approach hyperbola, so that ε = ½ v∞² at injection, and the one whose
+sign agrees with the elements the tracker reports (computed with
+`μ = G(M + m)`). For a planet-mass projectile the factor is within a part in
+a thousand of one; it matters for a stellar interloper. The tracker therefore
 
 * suspends all verdicts while the projectile is within three Hill radii of
   any secondary (its energy is then dominated by that body's local well and
