@@ -70,7 +70,8 @@ cargo build --release            # builds nbody (CLI) and nbody-desktop (GUI)
 | Projectiles and impacts | `projectile-capture`, `projectile-flyby`, `giant-impact` (Theia hits the proto-Earth) |
 
 `nbody repl` opens a shell where you can `add`, `set`, `run`, `projectile`
-and `save` interactively.
+and `save` interactively; a body whose name has a space in it, such as the
+`klemperer` preset's `Star 1`, is addressed in quotes.
 
 ### In the browser
 
@@ -330,6 +331,7 @@ The shell's commands (type `help`):
 ```
 add Ceres mass=4.7e-10 material=rock orbit=Sun,2.77,0.08,10.6
 set Mars mass=6.4e-7 material=ice
+show "Alpha A"                      # a name with spaces goes in quotes
 shell Earth add 2e-5 ice            # add an icy shell
 circular Moon around Earth
 orbit Probe around Earth a=6e-5 e=0.3 i=28
@@ -458,7 +460,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 125 unit tests, among them:
+`cargo test --workspace` runs 127 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -533,7 +535,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   it was; `sweep` builds its projectile from every option typed, taking the
   `vinf` and `b` ranges itself, so it runs on a scenario without a
   `[projectile]` from `mass=` alone and overrides a launched projectile's
-  material, name and direction rather than dropping them.
+  material, name and direction rather than dropping them; the command line
+  is split like a shell's, so `show "Star 1"`, `set 'Star 1' name="Star
+  One"` and `remove Star\ 2` reach the bodies whose names have spaces in
+  them, and an unclosed quote is refused.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on

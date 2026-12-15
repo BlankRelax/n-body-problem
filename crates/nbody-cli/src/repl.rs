@@ -17,7 +17,9 @@ use nbody_core::vector::Vec3;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
-pub const HELP: &str = r#"Commands (quantities in the scenario's units; angles in degrees):
+pub const HELP: &str = r#"Commands (quantities in the scenario's units; angles in degrees).
+A name with spaces goes in quotes: show "Alpha A", set 'Star 1' name="Star One";
+a backslash keeps the character after it: show Kepler-16\ A.
   list | ls                         table of bodies
   show <name>                       structure, orbit, Hill and Roche limits of one body
   elements [primary]                osculating elements of every body
@@ -78,6 +80,55 @@ pub struct Shell {
     pub projectile: Option<ProjectileSpec>,
     pub projectile_max_time: Option<f64>,
     pub quiet: bool,
+}
+
+/// Split a command line into words the way a shell does. Whitespace
+/// separates words; double or single quotes keep it inside one (`show
+/// "Alpha A"`, `set 'Star 1' name="Star One"`), and a backslash outside
+/// quotes keeps the character after it (`show Kepler-16\ A`). The quotes
+/// themselves are dropped, so `name="Star One"` reaches [`parse_kv`] as
+/// `name=Star One`; inside quotes every character is literal. An unclosed
+/// quote or a trailing backslash is an error rather than a silent guess.
+pub fn tokenize(line: &str) -> Result<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.push(c),
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    in_word = true;
+                }
+                '\\' => {
+                    let next = chars.next().ok_or_else(|| anyhow!("a backslash at the end of the line escapes nothing"))?;
+                    word.push(next);
+                    in_word = true;
+                }
+                c if c.is_whitespace() => {
+                    if in_word {
+                        words.push(std::mem::take(&mut word));
+                        in_word = false;
+                    }
+                }
+                c => {
+                    word.push(c);
+                    in_word = true;
+                }
+            },
+        }
+    }
+    if let Some(q) = quote {
+        bail!("unclosed {q} quote");
+    }
+    if in_word {
+        words.push(word);
+    }
+    Ok(words)
 }
 
 fn parse_kv(tokens: &[&str]) -> (Vec<String>, HashMap<String, String>) {
@@ -242,8 +293,10 @@ impl Shell {
         if line.is_empty() || line.starts_with('#') {
             return Ok(true);
         }
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        let cmd = tokens[0].to_ascii_lowercase();
+        let words = tokenize(line)?;
+        let tokens: Vec<&str> = words.iter().map(String::as_str).collect();
+        let Some(first) = tokens.first() else { return Ok(true) };
+        let cmd = first.to_ascii_lowercase();
         let args = &tokens[1..];
         let u = self.units.sys;
         match cmd.as_str() {
@@ -661,6 +714,44 @@ mod tests {
         let periapsis = 2.77 * (1.0 - 0.08) * nbody_core::units::AU;
         assert!((ceres.position.distance(sun.position) / periapsis - 1.0).abs() < 1e-9);
         assert!(sh.sim.energy_error().abs() < 1e-12);
+    }
+
+    /// Quotes and backslashes group a name with spaces into one word and are
+    /// dropped; an unclosed quote is refused.
+    #[test]
+    fn tokenizer_honours_quotes_and_escapes() {
+        let t = |s: &str| tokenize(s).unwrap();
+        assert_eq!(t(r#"show "Alpha A""#), ["show", "Alpha A"]);
+        assert_eq!(t(r#"set 'Star 1' name="Star One" mass=2"#), ["set", "Star 1", "name=Star One", "mass=2"]);
+        assert_eq!(t(r"show Kepler-16\ A"), ["show", "Kepler-16 A"]);
+        assert_eq!(t(r#"circular "Tadpole A" around Sun"#), ["circular", "Tadpole A", "around", "Sun"]);
+        assert_eq!(t(r#"add "Star 6" mass=1 pos="1, 2, 3""#), ["add", "Star 6", "mass=1", "pos=1, 2, 3"]);
+        assert_eq!(t("  step \t 3 "), ["step", "3"]);
+        assert_eq!(t(r#"show "it's""#), ["show", "it's"]);
+        assert!(tokenize(r#"show "Alpha A"#).is_err());
+        assert!(tokenize(r"show Alpha\").is_err());
+    }
+
+    /// Seven presets name bodies with a space in them; every command that
+    /// takes a name must reach them when the name is quoted.
+    #[test]
+    fn quoted_names_reach_bodies_with_spaces() {
+        let mut sh = shell("klemperer");
+        assert!(sh.execute("show Star 1").is_err(), "an unquoted 'Star 1' looks up 'Star'");
+        assert!(sh.execute("show \"Star 1\"").unwrap());
+        assert!(sh.execute("elements 'Star 1'").unwrap());
+        assert!(sh.execute("set 'Star 1' name=\"Star One\" mass=1.5").unwrap());
+        assert!(sh.sim.system.find("Star 1").is_none());
+        assert!((sh.sim.system.find("Star One").unwrap().mass() / (1.5 * sh.units.sys.mass) - 1.0).abs() < 1e-12);
+        assert!(sh.execute("remove Star\\ 2").unwrap());
+        assert!(sh.sim.system.find("Star 2").is_none());
+
+        let mut sh = shell("binary-planet");
+        assert!(sh.execute("circular Planet around \"Alpha A\"").unwrap());
+        assert!(sh.execute("orbit Planet around 'Alpha B' a=0.1").unwrap());
+        assert!(sh.execute("add \"Alpha C\" mass=0.1 orbit=\"Alpha A\",2").unwrap());
+        assert!(sh.sim.system.find("Alpha C").is_some());
+        assert!(sh.execute("shell 'Alpha C' add 0.001 ice").unwrap());
     }
 
     /// `sweep` builds its projectile from every option typed and leaves the
