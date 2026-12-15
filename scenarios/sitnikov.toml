@@ -1,5 +1,5 @@
 name = "Sitnikov problem"
-description = "Two equal stars on an orbit of eccentricity 0.6, and a test mass dropped from rest on the axis through their centre of mass, G = 1. The test mass falls through the plane and back, but the stars' changing separation pumps or drains its energy each time, so its bobbing is chaotic and it can be thrown off altogether. Tilt the view (right-drag) to see the third dimension."
+description = "Two equal stars on an orbit of eccentricity 0.6, and a test mass dropped from rest on the axis through their centre of mass, G = 1. The test mass falls through the plane and back, but the stars' changing separation pumps or drains its energy each time, so its bobbing is chaotic and it can be thrown off altogether. The motion is along the z axis, so the view opens tilted."
 
 [units]
 length = "m"

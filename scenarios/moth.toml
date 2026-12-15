@@ -1,5 +1,5 @@
-name = "Three-body 'Moth'"
-description = "Šuvakov & Dmitrašinović's periodic orbit 'moth' (period 14.8939): three equal masses, G = 1. Watch one full period draw itself, then another; the published five-digit initial conditions let it wander after several periods."
+name = "Three-body 'Moth I'"
+description = "Šuvakov & Dmitrašinović's periodic orbit 'moth I' (period 14.8939): three equal masses, G = 1. Watch one full period draw itself, then another; the published five-digit initial conditions let it wander after several periods."
 
 [units]
 length = "m"

@@ -1,5 +1,5 @@
 name = "Earth and Moon"
-description = "The Earth-Moon system in km, kg and hours; one sidereal month is 655.7 h."
+description = "The Earth-Moon system in km, kg and hours; one sidereal month is 655.7 h. The Moon orbits at 384,400 km, 60 Earth radii: about a quarter of Earth's 1.5-million-km Hill radius about the Sun, and far outside the 9,500 km rigid Roche limit for a body of the Moon's density. Set its semi-major axis below that limit to see where tides would shred it (the simulator, which has no tides, will happily let it orbit)."
 
 [units]
 length = "km"

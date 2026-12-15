@@ -1,5 +1,5 @@
 name = "Plummer sphere, N = 200"
-description = "A self-consistent star cluster in virial equilibrium (2K/|U| ≈ 1). Uses the Barnes-Hut tree with softening to tame close pairs."
+description = "200 stars of 5 solar masses (1000 in all) with a Plummer scale radius of 1 pc, sampled in virial equilibrium (2K/|U| ≈ 1) by the Aarseth-Hénon-Wielen recipe. The crossing time is about 0.5 Myr, so the 10 Myr run is some 21 crossings: the cluster should neither puff up nor collapse, and the virial ratio reported with the energy should hover near 1. Forces come from the Barnes-Hut tree (θ = 0.5) with 0.02 pc of softening to tame close pairs, a demonstration of the tree rather than a need at this size."
 
 [units]
 length = "pc"

@@ -26,7 +26,7 @@ material = "plasma"
 [[bodies]]
 name = "Petal 1"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "ice"
 
 [bodies.orbit]
@@ -41,7 +41,7 @@ mean_anomaly = 0.0
 [[bodies]]
 name = "Petal 2"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "rock"
 
 [bodies.orbit]
@@ -56,7 +56,7 @@ mean_anomaly = 135.0
 [[bodies]]
 name = "Petal 3"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "ice"
 
 [bodies.orbit]
@@ -71,7 +71,7 @@ mean_anomaly = 270.0
 [[bodies]]
 name = "Petal 4"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "rock"
 
 [bodies.orbit]
@@ -86,7 +86,7 @@ mean_anomaly = 405.0
 [[bodies]]
 name = "Petal 5"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "ice"
 
 [bodies.orbit]
@@ -101,7 +101,7 @@ mean_anomaly = 540.0
 [[bodies]]
 name = "Petal 6"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "rock"
 
 [bodies.orbit]
@@ -116,7 +116,7 @@ mean_anomaly = 675.0
 [[bodies]]
 name = "Petal 7"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "ice"
 
 [bodies.orbit]
@@ -131,7 +131,7 @@ mean_anomaly = 810.0
 [[bodies]]
 name = "Petal 8"
 kind = "asteroid"
-mass = 0.0000000001
+mass = 0.00000000047
 material = "rock"
 
 [bodies.orbit]

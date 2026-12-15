@@ -32,11 +32,11 @@ pub const NAMES: &[(&str, &str)] = &[
         "Lagrange's equilateral solution: three unequal masses on homothetic ellipses that keep forming the same triangle, G = 1",
     ),
     ("figure-eight", "Chenciner-Montgomery figure-eight choreography, G = 1"),
-    ("butterfly", "Suvakov-Dmitrasinovic periodic three-body orbit 'butterfly I', G = 1"),
-    ("moth", "Suvakov-Dmitrasinovic periodic three-body orbit 'moth I', G = 1"),
-    ("dragonfly", "Suvakov-Dmitrasinovic periodic three-body orbit 'dragonfly', G = 1"),
-    ("yin-yang", "Suvakov-Dmitrasinovic periodic three-body orbit 'yin-yang I', G = 1"),
-    ("goggles", "Suvakov-Dmitrasinovic periodic three-body orbit 'goggles', G = 1"),
+    ("butterfly", "Šuvakov-Dmitrašinović periodic three-body orbit 'butterfly I', G = 1"),
+    ("moth", "Šuvakov-Dmitrašinović periodic three-body orbit 'moth I', G = 1"),
+    ("dragonfly", "Šuvakov-Dmitrašinović periodic three-body orbit 'dragonfly', G = 1"),
+    ("yin-yang", "Šuvakov-Dmitrašinović periodic three-body orbit 'yin-yang I', G = 1"),
+    ("goggles", "Šuvakov-Dmitrašinović periodic three-body orbit 'goggles', G = 1"),
     ("pythagorean", "Burrau's Pythagorean three-body problem (3-4-5 triangle), G = 1"),
     (
         "sitnikov",
@@ -88,10 +88,10 @@ pub fn preset(name: &str) -> Option<Scenario> {
         "co-orbital" | "coorbital" | "horseshoe" => co_orbital(),
         "lagrange-triangle" | "triangle" => lagrange_triangle(),
         "figure-eight" | "figure8" | "figure_eight" => figure_eight(),
-        "butterfly" => choreography("Butterfly", 0.30689, 0.12551, 6.2356),
-        "moth" => choreography("Moth", 0.46444, 0.39606, 14.8939),
+        "butterfly" => choreography("Butterfly I", 0.30689, 0.12551, 6.2356),
+        "moth" => choreography("Moth I", 0.46444, 0.39606, 14.8939),
         "dragonfly" => choreography("Dragonfly", 0.08058, 0.58884, 21.2710),
-        "yin-yang" | "yinyang" => choreography("Yin-yang", 0.51394, 0.30474, 17.3284),
+        "yin-yang" | "yinyang" => choreography("Yin-yang I", 0.51394, 0.30474, 17.3284),
         "goggles" => choreography("Goggles", 0.08330, 0.12789, 10.4668),
         "pythagorean" | "burrau" => pythagorean(),
         "sitnikov" => sitnikov(),
@@ -327,7 +327,7 @@ pub fn inner_solar_system() -> Scenario {
     bodies.push(moon_spec());
     Scenario {
         name: "Inner Solar System".into(),
-        description: "Sun, Mercury, Venus, Earth (with the Moon) and Mars.".into(),
+        description: "Sun, Mercury, Venus, Earth with the Moon, and Mars for two years. Mercury laps everyone (an 88-day year) and visibly speeds up near its perihelion at 0.31 au (e = 0.21); the Moon draws 27.3-day loops about Earth, each resolved by about 750 steps of dt = 0.0001 yr (53 min).".into(),
         units: UnitSpec::astronomical(),
         simulation: SimulationSpec { integrator: IntegratorKind::Yoshida4, dt: Some(0.0001), duration: Some(2.0), ..Default::default() },
         bodies,
@@ -339,7 +339,7 @@ pub fn inner_solar_system() -> Scenario {
 pub fn earth_moon() -> Scenario {
     Scenario {
         name: "Earth and Moon".into(),
-        description: "The Earth-Moon system in km, kg and hours; one sidereal month is 655.7 h.".into(),
+        description: "The Earth-Moon system in km, kg and hours; one sidereal month is 655.7 h. The Moon orbits at 384,400 km, 60 Earth radii: about a quarter of Earth's 1.5-million-km Hill radius about the Sun, and far outside the 9,500 km rigid Roche limit for a body of the Moon's density. Set its semi-major axis below that limit to see where tides would shred it (the simulator, which has no tides, will happily let it orbit).".into(),
         units: UnitSpec::new("km", "kg", "hour"),
         simulation: SimulationSpec { integrator: IntegratorKind::Yoshida4, dt: Some(0.05), duration: Some(655.7), ..Default::default() },
         bodies: vec![
@@ -613,15 +613,18 @@ pub fn figure_eight() -> Scenario {
 /// One of the planar periodic three-body orbits of Šuvakov & Dmitrašinović
 /// (2013, *PRL* 110, 114301) in their convention: equal masses, G = 1, bodies
 /// at (−1, 0), (1, 0) and (0, 0), the outer two with velocity `(vx, vy)` and
-/// the middle one with `(−2vx, −2vy)`. The published initial conditions have
-/// five digits, so the orbits are periodic to about that precision and drift
-/// after several periods.
+/// the middle one with `(−2vx, −2vy)`. `title` is the paper's name for the
+/// orbit, numeral and all ("Butterfly I"). The published initial conditions
+/// have five digits, so the orbits are periodic to about that precision and
+/// drift after several periods.
 pub fn choreography(title: &str, vx: f64, vy: f64, period: f64) -> Scenario {
+    // "Butterfly I" reads "butterfly I" mid-sentence: the family numeral keeps its case.
+    let mut chars = title.chars();
+    let lower: String = chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default();
     Scenario {
         name: format!("Three-body '{title}'"),
         description: format!(
-            "Šuvakov & Dmitrašinović's periodic orbit '{}' (period {period:.4}): three equal masses, G = 1. Watch one full period draw itself, then another; the published five-digit initial conditions let it wander after several periods.",
-            title.to_lowercase()
+            "Šuvakov & Dmitrašinović's periodic orbit '{lower}' (period {period:.4}): three equal masses, G = 1. Watch one full period draw itself, then another; the published five-digit initial conditions let it wander after several periods."
         ),
         units: UnitSpec::default(),
         simulation: SimulationSpec {
@@ -675,7 +678,7 @@ pub fn sitnikov() -> Scenario {
     let v_rel = (2.0 * m * (1.0 - e) / sep).sqrt();
     Scenario {
         name: "Sitnikov problem".into(),
-        description: "Two equal stars on an orbit of eccentricity 0.6, and a test mass dropped from rest on the axis through their centre of mass, G = 1. The test mass falls through the plane and back, but the stars' changing separation pumps or drains its energy each time, so its bobbing is chaotic and it can be thrown off altogether. Tilt the view (right-drag) to see the third dimension.".into(),
+        description: "Two equal stars on an orbit of eccentricity 0.6, and a test mass dropped from rest on the axis through their centre of mass, G = 1. The test mass falls through the plane and back, but the stars' changing separation pumps or drains its energy each time, so its bobbing is chaotic and it can be thrown off altogether. The motion is along the z axis, so the view opens tilted.".into(),
         units: UnitSpec::default(),
         simulation: SimulationSpec {
             integrator: IntegratorKind::Pefrl,
@@ -750,7 +753,7 @@ pub fn rosette() -> Scenario {
         bodies.push(BodySpec {
             name: format!("Petal {}", k + 1),
             kind: Some(BodyKind::Asteroid),
-            mass: Some(1e-10),
+            mass: Some(4.7e-10),
             material: Some(if k % 2 == 0 { Material::Ice } else { Material::Rock }),
             orbit: Some(OrbitSpec {
                 around: "Sun".into(),
@@ -901,9 +904,14 @@ pub fn plummer(n: usize, seed: u64) -> Scenario {
         let velocity = random_direction(&mut rng, v) * v_scale;
         bodies.push(state_body(format!("star{:03}", k + 1), BodyKind::Star, total_mass / n as f64, Material::Plasma, position, velocity));
     }
+    let duration = 10.0; // Myr
+    let crossing_time = (scale_radius.powi(3) / (g * total_mass)).sqrt();
     Scenario {
         name: format!("Plummer sphere, N = {n}"),
-        description: "A self-consistent star cluster in virial equilibrium (2K/|U| ≈ 1). Uses the Barnes-Hut tree with softening to tame close pairs.".into(),
+        description: format!(
+            "{n} stars of 5 solar masses ({total_mass} in all) with a Plummer scale radius of 1 pc, sampled in virial equilibrium (2K/|U| ≈ 1) by the Aarseth-Hénon-Wielen recipe. The crossing time is about {crossing_time:.1} Myr, so the {duration} Myr run is some {:.0} crossings: the cluster should neither puff up nor collapse, and the virial ratio reported with the energy should hover near 1. Forces come from the Barnes-Hut tree (θ = 0.5) with 0.02 pc of softening to tame close pairs, a demonstration of the tree rather than a need at this size.",
+            duration / crossing_time
+        ),
         units,
         simulation: SimulationSpec {
             integrator: IntegratorKind::Leapfrog,
@@ -912,7 +920,7 @@ pub fn plummer(n: usize, seed: u64) -> Scenario {
             force: "barnes_hut".into(),
             theta: 0.5,
             collisions: CollisionMode::None,
-            duration: Some(10.0),
+            duration: Some(duration),
             ..Default::default()
         },
         bodies,

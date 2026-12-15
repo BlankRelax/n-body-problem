@@ -1,5 +1,5 @@
 name = "Inner Solar System"
-description = "Sun, Mercury, Venus, Earth (with the Moon) and Mars."
+description = "Sun, Mercury, Venus, Earth with the Moon, and Mars for two years. Mercury laps everyone (an 88-day year) and visibly speeds up near its perihelion at 0.31 au (e = 0.21); the Moon draws 27.3-day loops about Earth, each resolved by about 750 steps of dt = 0.0001 yr (53 min)."
 
 [units]
 length = "au"
