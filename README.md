@@ -338,9 +338,12 @@ save my_system.toml
 * **Top bar:** choose a preset (grouped by theme; it loads on selection) or
   open/save a scenario file; run / pause / step / reset; simulation speed
   (log slider); integrator; collision mode; time step or adaptive stepping;
-  barycentre; fit view; labels; trails and the simulated time they span;
-  the Lagrange-point overlay and the co-rotating view; full screen (also
-  F11; Esc leaves).
+  barycentre; fit view; labels; trails and the simulated time they span
+  (each trail holds up to 2500 points and all of them together up to
+  150,000, so a 200-body cluster's trails cover the same span with 750
+  points each; on screen, points closer than half a point to the last one
+  drawn are left out); the Lagrange-point overlay and the co-rotating view;
+  full screen (also F11; Esc leaves).
 * **Left panel:** the body list. Select one to edit its name, mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body, park it at one of the pair's
@@ -428,7 +431,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 111 unit tests, among them:
+`cargo test --workspace` runs 112 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -505,4 +508,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   trails hidden while running come back without a chord to their old end,
   the once-per-frame diagnostics follow the clock of an emptied system,
   "Clear all" forgets the ids that pointed into the old system so a body can
-  be added to the empty canvas, and a body combo drops a deleted body's id.
+  be added to the empty canvas, a body combo drops a deleted body's id,
+  and the 200-body Plummer cluster keeps 750 trail points per body and
+  hands the painter no more than it stores.

@@ -57,6 +57,17 @@ fn c32(c: [u8; 3]) -> Color32 {
 const TEAL: Color32 = Color32::from_rgb(90, 200, 220);
 const ORANGE: Color32 = Color32::from_rgb(255, 160, 60);
 
+/// Trail points kept for all bodies together: 2500 per body up to sixty
+/// bodies and fewer beyond, so that a cluster's trails cost no more to draw
+/// than a planetary system's. Each trail still covers the chosen span; it is
+/// sampled more coarsely.
+const TRAIL_POINT_BUDGET: usize = 150_000;
+const TRAIL_LEN_MAX: usize = 2500;
+const TRAIL_LEN_MIN: usize = 64;
+/// Consecutive trail points closer than this on screen (in points) are drawn
+/// as one: the segment they would add is shorter than the stroke is wide.
+const TRAIL_MIN_STEP: f32 = 0.5;
+
 /// Compact number formatting for labels.
 fn sig(x: f64) -> String {
     if x == 0.0 {
@@ -195,7 +206,6 @@ pub struct App {
     show_trails: bool,
     /// Simulated time the trails cover, display time units.
     trail_span: f64,
-    trail_len: usize,
     last_trail_time: f64,
     /// Trail points are stored in the co-rotating frame of this pair (or inertially for `None`).
     trail_frame: Option<(BodyId, BodyId)>,
@@ -304,7 +314,6 @@ impl App {
             show_labels: true,
             show_trails: true,
             trail_span: 1.0,
-            trail_len: 2500,
             last_trail_time: f64::NEG_INFINITY,
             trail_frame: None,
             trails: HashMap::new(),
@@ -542,8 +551,13 @@ impl App {
         }
     }
 
+    /// Points each body's trail may hold: the budget shared out over the bodies.
+    fn trail_len(&self) -> usize {
+        (TRAIL_POINT_BUDGET / self.sim.system.len().max(1)).clamp(TRAIL_LEN_MIN, TRAIL_LEN_MAX)
+    }
+
     fn trail_interval(&self) -> f64 {
-        (self.trail_span * self.units.time / self.trail_len as f64).max(f64::MIN_POSITIVE)
+        (self.trail_span * self.units.time / self.trail_len() as f64).max(f64::MIN_POSITIVE)
     }
 
     fn advance_frame(&mut self, real_dt: f64) {
@@ -595,10 +609,11 @@ impl App {
         }
         let ids: Vec<BodyId> = self.sim.system.ids();
         self.trails.retain(|id, _| ids.contains(id));
+        let cap = self.trail_len();
         for b in self.sim.system.bodies() {
             let t = self.trails.entry(b.id()).or_default();
             t.push_back(frame.map_or(b.position, |f| f.to_frame(b.position)));
-            while t.len() > self.trail_len {
+            while t.len() > cap {
                 t.pop_front();
             }
         }
@@ -1822,7 +1837,26 @@ impl App {
                 // paused leaves no trail behind.
                 let Some(body) = self.sim.system.get(*id) else { continue };
                 let colour = body.colour();
-                let pts: Vec<Pos2> = trail.iter().map(|p| self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0).collect();
+                // Points that land within half a point of the last one kept
+                // add nothing a one-point stroke could show, so they are
+                // left out: zoomed out, a trail costs what it covers on the
+                // screen, not how many samples it holds.
+                let mut pts: Vec<Pos2> = Vec::with_capacity(trail.len());
+                let (mut lo, mut hi) = (Pos2::new(f32::INFINITY, f32::INFINITY), Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
+                for p in trail {
+                    let q = self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0;
+                    lo = lo.min(q);
+                    hi = hi.max(q);
+                    if pts.last().is_some_and(|last| last.distance_sq(q) < TRAIL_MIN_STEP * TRAIL_MIN_STEP) {
+                        continue;
+                    }
+                    pts.push(q);
+                }
+                // A trail wholly off the screen, or smaller than a point, shows nothing.
+                let bounds = Rect::from_min_max(lo, hi);
+                if pts.len() < 2 || !bounds.intersects(rect) || bounds.size().max_elem() < 1.0 {
+                    continue;
+                }
                 let c = c32(colour);
                 painter.add(egui::Shape::line(pts, Stroke::new(1.0f32, Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110))));
             }
@@ -2273,6 +2307,38 @@ mod tests {
         });
         assert_eq!(around, None);
         assert_eq!(target, Some(sun));
+    }
+
+    /// Trails share a budget of points: a planetary system keeps 2500 per
+    /// body, a 200-body cluster 750, and however many bodies there are, no
+    /// more than the budget is stored or handed to the painter.
+    #[test]
+    fn trails_share_a_budget_of_points() {
+        let mut app = App::new();
+        assert_eq!(app.trail_len(), TRAIL_LEN_MAX);
+        app.load_scenario(presets::preset("plummer").expect("preset"), "Plummer".into());
+        assert_eq!(app.sim.system.len(), 200);
+        assert_eq!(app.trail_len(), 750);
+        let frame = 1.0 / 60.0;
+        for _ in 0..300 {
+            app.advance_frame(frame);
+        }
+        // Fill every trail to its cap: a sample costs a point however still the body is.
+        let cap = app.trail_len();
+        while app.trails.values().any(|t| t.len() < cap) {
+            app.push_trails();
+        }
+        assert!(app.trails.values().all(|t| t.len() == cap));
+        let stored: usize = app.trails.values().map(|t| t.len()).sum();
+        assert_eq!(stored, cap * app.sim.system.len());
+        assert!(stored <= TRAIL_POINT_BUDGET);
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))), ..Default::default() };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui));
+        });
+        let drawn: usize = out.shapes.iter().map(|s| if let egui::Shape::Path(p) = &s.shape { p.points.len() } else { 0 }).sum();
+        assert!(drawn > 0 && drawn <= stored, "{drawn} points drawn of {stored} stored");
     }
 
     /// Trails hidden while the simulation runs and then shown again must not
