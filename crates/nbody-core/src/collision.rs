@@ -273,14 +273,19 @@ fn merge(system: &mut NBodySystem, i: usize, j: usize) -> (BodyId, BodyId) {
     (survivor.id(), removed.id())
 }
 
-/// Clearance, as a fraction of the contact separation, that a bounce's
-/// positional correction leaves between the surfaces. Pushed apart to
-/// exactly touching, a pair can be found overlapping again by rounding in
-/// the very same [`resolve`] call, and since a bounce leaves it slower than
-/// escape the Physical map would then merge it on the spot instead of
-/// letting it fall back and hit again hours later: whether a hit-and-run
-/// re-impacts or merges at once must not depend on an ulp. A part in 10¹²
-/// of the contact separation is far below any physical length here.
+/// Clearance that a bounce's positional correction leaves between the
+/// surfaces, as a fraction of the larger of the contact separation and the
+/// pair's distance from the origin. Pushed apart to exactly touching, a pair
+/// can be found overlapping again by rounding in the very same [`resolve`]
+/// call, and since a bounce leaves it slower than escape the Physical map
+/// would then merge it on the spot instead of letting it fall back and hit
+/// again hours later: whether a hit-and-run re-impacts or merges at once
+/// must not depend on an ulp. The rounding in question is that of the
+/// positions themselves, a few parts in 10¹⁶ of their magnitude, so a
+/// clearance scaled by `D` alone would be swamped for a pair a thousand or
+/// more contact separations from the origin (an impact at 1 au, say). A
+/// part in 10¹² of the larger length is still far below any physical length
+/// here.
 const BOUNCE_CLEARANCE: f64 = 1e-12;
 
 fn bounce(system: &mut NBodySystem, i: usize, j: usize, c: &Contact, restitution: f64) {
@@ -296,7 +301,8 @@ fn bounce(system: &mut NBodySystem, i: usize, j: usize, c: &Contact, restitution
     // Positional correction: push apart along the normal by the overlap (and
     // a hair more, see BOUNCE_CLEARANCE), split by inverse mass.
     let sum = bodies[i].radius() + bodies[j].radius();
-    let overlap = sum - bodies[i].position.distance(bodies[j].position) + BOUNCE_CLEARANCE * sum;
+    let scale = sum.max(bodies[i].position.max_abs_component()).max(bodies[j].position.max_abs_component());
+    let overlap = sum - bodies[i].position.distance(bodies[j].position) + BOUNCE_CLEARANCE * scale;
     if overlap > 0.0 {
         let total = inv;
         bodies[i].position -= c.normal * (overlap * (1.0 / ma) / total);
@@ -434,38 +440,44 @@ mod tests {
     /// would be merged at once in Physical mode (it is now slower than
     /// escape), so a hit-and-run would re-impact or merge on the spot
     /// depending on an ulp. Random overlapped grazing states, each resolved
-    /// once: exactly one bounce, two bodies left, no overlap afterwards.
+    /// once: exactly one bounce, two bodies left, no overlap afterwards. The
+    /// second round puts the pair 10⁴ units from the origin, two hundred
+    /// thousand contact separations away, where the positions carry a
+    /// rounding of about 10⁻¹² (a few parts in 10¹⁶ of 10⁴) and a clearance
+    /// of 10⁻¹² `D` ≈ 5 × 10⁻¹⁴ let half the bounces be re-detected.
     #[test]
     fn a_bounce_leaves_the_pair_clear_of_each_other() {
         use rand::{Rng, SeedableRng};
         let mut rng = rand::rngs::StdRng::seed_from_u64(11);
-        for _ in 0..200 {
-            let mut s = NBodySystem::new(1.0);
-            let ma = rng.gen_range(0.5..5.0);
-            let mb = rng.gen_range(0.1..ma);
-            s.add(
-                Body::uniform("A", Material::Iron, ma, Vec3::new(rng.gen_range(-3.0..3.0), rng.gen_range(-3.0..3.0), 0.0), Vec3::ZERO)
-                    .unwrap(),
-            );
-            let ra = s.bodies()[0].radius();
-            let rb = Body::uniform("B", Material::Rock, mb, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
-            let big_d = ra + rb;
-            let v_esc = (2.0 * (ma + mb) / big_d).sqrt();
-            // Overlapped by up to a quarter of D, coming in fast at a grazing angle.
-            let d = big_d * rng.gen_range(0.75..1.0);
-            let dir = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0)).normalized();
-            let tangent = dir.any_orthonormal();
-            let speed = v_esc * rng.gen_range(1.5..4.0);
-            let angle: f64 = rng.gen_range(1.2..1.5);
-            let v = -dir * (speed * angle.cos()) + tangent * (speed * angle.sin());
-            s.add(Body::uniform("B", Material::Rock, mb, s.bodies()[0].position + dir * d, v).unwrap());
-            let ev = resolve(&mut s, CollisionMode::Physical);
-            assert_eq!(ev.len(), 1, "{ev:?}");
-            assert!(matches!(ev[0].outcome, CollisionOutcome::Bounced { .. }), "{:?}", ev[0]);
-            assert_eq!(s.len(), 2);
-            assert!(detect_overlaps(s.bodies()).is_empty(), "still overlapping after the bounce");
-            let gap = s.bodies()[0].position.distance(s.bodies()[1].position) - big_d;
-            assert!(gap >= 0.0 && gap < 1e-9 * big_d, "gap {gap}");
+        for offset in [0.0_f64, 1e4] {
+            for _ in 0..200 {
+                let mut s = NBodySystem::new(1.0);
+                let ma = rng.gen_range(0.5..5.0);
+                let mb = rng.gen_range(0.1..ma);
+                let centre = Vec3::new(offset + rng.gen_range(-3.0..3.0), offset + rng.gen_range(-3.0..3.0), offset);
+                s.add(Body::uniform("A", Material::Iron, ma, centre, Vec3::ZERO).unwrap());
+                let ra = s.bodies()[0].radius();
+                let rb = Body::uniform("B", Material::Rock, mb, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+                let big_d = ra + rb;
+                let v_esc = (2.0 * (ma + mb) / big_d).sqrt();
+                // Overlapped by up to a quarter of D, coming in fast at a grazing angle.
+                let d = big_d * rng.gen_range(0.75..1.0);
+                let dir = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0)).normalized();
+                let tangent = dir.any_orthonormal();
+                let speed = v_esc * rng.gen_range(1.5..4.0);
+                let angle: f64 = rng.gen_range(1.2..1.5);
+                let v = -dir * (speed * angle.cos()) + tangent * (speed * angle.sin());
+                s.add(Body::uniform("B", Material::Rock, mb, centre + dir * d, v).unwrap());
+                let ev = resolve(&mut s, CollisionMode::Physical);
+                assert_eq!(ev.len(), 1, "offset {offset}: {ev:?}");
+                assert!(matches!(ev[0].outcome, CollisionOutcome::Bounced { .. }), "{:?}", ev[0]);
+                assert_eq!(s.len(), 2);
+                assert!(detect_overlaps(s.bodies()).is_empty(), "offset {offset}: still overlapping after the bounce");
+                // Clear, but only by the clearance: a part in 10¹² of the
+                // larger of D and the distance from the origin.
+                let gap = s.bodies()[0].position.distance(s.bodies()[1].position) - big_d;
+                assert!(gap >= 0.0 && gap < 1e-9 * big_d.max(offset), "offset {offset}: gap {gap}");
+            }
         }
     }
 

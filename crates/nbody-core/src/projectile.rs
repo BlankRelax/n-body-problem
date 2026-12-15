@@ -45,7 +45,8 @@
 //!   the projectile bound to the body it struck on an orbit whose periapsis
 //!   lies inside that body, so the verdict is withheld (phase *rebounding*)
 //!   and the fall-back is followed to the re-impact, which normally merges
-//!   the pair, or to an escape when the rebound was unbound;
+//!   the pair; a rebound that leaves it unbound from that body is judged by
+//!   the ordinary rules;
 //! * **Merged** when a collision absorbed it into another body;
 //! * which original members, if any, were themselves unbound by the visit.
 
