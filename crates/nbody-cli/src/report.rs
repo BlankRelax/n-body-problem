@@ -288,6 +288,10 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
             sim.collisions.len()
         );
     }
+    let dl = sim.conservation.collision_angular_momentum_change.norm();
+    if dl != 0.0 {
+        let _ = writeln!(out, "orbital angular momentum changed by collisions: |ΔL| = {dl:.4e} kg m^2/s");
+    }
     out
 }
 

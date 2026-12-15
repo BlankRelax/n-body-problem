@@ -214,6 +214,26 @@ impl Shell {
         Ok(self.sim.system.id_of(name)?)
     }
 
+    /// `add`'s `orbit=<around>,a[,e[,i[,raan[,argp[,nu]]]]]` (angles in
+    /// degrees) as the primary's id and SI elements.
+    fn orbit_from_arg(&self, spec: &str) -> Result<(nbody_core::body::BodyId, Elements)> {
+        let u = self.units.sys;
+        let parts: Vec<&str> = spec.split(',').collect();
+        let around = self.body_id(parts[0]).map_err(|_| anyhow!("orbit: no body '{}'", parts[0]))?;
+        let num = |i: usize, default: f64| -> Result<f64> {
+            parts.get(i).map(|s| parse_f64(s, "orbit")).transpose().map(|v| v.unwrap_or(default))
+        };
+        let el = Elements {
+            a: num(1, 1.0)? * u.length,
+            e: num(2, 0.0)?,
+            inclination: num(3, 0.0)?.to_radians(),
+            raan: num(4, 0.0)?.to_radians(),
+            arg_periapsis: num(5, 0.0)?.to_radians(),
+            true_anomaly: num(6, 0.0)?.to_radians(),
+        };
+        Ok((around, el))
+    }
+
     pub fn execute(&mut self, line: &str) -> Result<bool> {
         if line.is_empty() || line.starts_with('#') {
             return Ok(true);
@@ -258,23 +278,17 @@ impl Shell {
                     .unwrap_or_default();
                 let position = kv.get("pos").map(|s| parse_vec3(s, "pos")).transpose()?.unwrap_or(Vec3::ZERO) * u.length;
                 let velocity = kv.get("vel").map(|s| parse_vec3(s, "vel")).transpose()?.unwrap_or(Vec3::ZERO) * u.velocity();
+                // Read `orbit=` before touching the system, and take the body
+                // out again if the elements cannot be placed: left behind, it
+                // would sit at `pos` (the origin by default, inside the
+                // primary) without the energy baseline being reset.
+                let orbit = kv.get("orbit").map(|o| self.orbit_from_arg(o)).transpose()?;
                 let id = self.sim.system.add(Body::new(name.clone(), structure, position, velocity).with_kind(kind));
-                if let Some(o) = kv.get("orbit") {
-                    let parts: Vec<&str> = o.split(',').collect();
-                    let around = self.body_id(parts[0]).map_err(|_| anyhow!("orbit: no body '{}'", parts[0]))?;
-                    let num = |i: usize, default: f64| -> Result<f64> {
-                        parts.get(i).map(|s| parse_f64(s, "orbit")).transpose().map(|v| v.unwrap_or(default))
-                    };
-                    let a = num(1, 1.0)? * u.length;
-                    let el = Elements {
-                        a,
-                        e: num(2, 0.0)?,
-                        inclination: num(3, 0.0)?.to_radians(),
-                        raan: num(4, 0.0)?.to_radians(),
-                        arg_periapsis: num(5, 0.0)?.to_radians(),
-                        true_anomaly: num(6, 0.0)?.to_radians(),
-                    };
-                    self.sim.system.set_orbit(id, around, &el)?;
+                if let Some((around, el)) = orbit {
+                    if let Err(e) = self.sim.system.set_orbit(id, around, &el) {
+                        self.sim.system.remove(id);
+                        return Err(e.into());
+                    }
                 }
                 self.sim.reset_baseline();
                 let b = self.sim.system.get(id).unwrap();
@@ -592,5 +606,34 @@ impl Shell {
             ));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(preset: &str) -> Shell {
+        let sc = presets::preset(preset).expect("preset");
+        let mut shell = Shell::from_built(sc.build().expect("builds"), sc.name.clone()).expect("units");
+        shell.quiet = true;
+        shell
+    }
+
+    /// An `add` whose `orbit=` cannot be placed must leave the system as it
+    /// was, not keep the new body at `pos` (the origin by default, inside the Sun).
+    #[test]
+    fn add_with_a_bad_orbit_adds_nothing() {
+        let mut sh = shell("inner-solar-system");
+        let n = sh.sim.system.len();
+        for bad in ["orbit=Sunn,2.77", "orbit=Sun,2.77,1.0", "orbit=Sun,abc"] {
+            assert!(sh.execute(&format!("add Ceres mass=4.7e-10 {bad}")).is_err(), "{bad} was accepted");
+            assert_eq!(sh.sim.system.len(), n, "{bad} left a body behind");
+        }
+        assert!(sh.execute("add Ceres mass=4.7e-10 orbit=Sun,2.77,0.08").unwrap());
+        let (sun, ceres) = (sh.sim.system.find("Sun").unwrap(), sh.sim.system.find("Ceres").unwrap());
+        let periapsis = 2.77 * (1.0 - 0.08) * nbody_core::units::AU;
+        assert!((ceres.position.distance(sun.position) / periapsis - 1.0).abs() < 1e-9);
+        assert!(sh.sim.energy_error().abs() < 1e-12);
     }
 }

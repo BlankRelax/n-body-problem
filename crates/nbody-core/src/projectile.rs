@@ -682,25 +682,39 @@ pub struct SweepResult {
 impl SweepResult {
     /// Fraction of the swept impact-parameter range (weighted by `2πb db`,
     /// i.e. by cross-section) that ends in each class, per speed.
+    ///
+    /// Each sample stands for the annulus between the midpoints to its
+    /// neighbours; the first and last reach half a spacing beyond the ends of
+    /// the range (never below `b = 0`), so a sweep that starts far from
+    /// `b = 0` does not credit its first sample with the whole inner disc.
     pub fn cross_section_fractions(&self) -> Vec<[f64; 4]> {
+        let bs = &self.impact_parameters;
+        let n = bs.len();
+        let mut weights: Vec<f64> = (0..n)
+            .map(|i| {
+                if n < 2 {
+                    return 1.0;
+                }
+                // Neighbours, mirrored at the ends of the range.
+                let b = bs[i];
+                let prev = if i > 0 { bs[i - 1] } else { 2.0 * b - bs[1] };
+                let next = if i + 1 < n { bs[i + 1] } else { 2.0 * b - bs[n - 2] };
+                let lo = (0.5 * (b + prev)).max(0.0);
+                let hi = (0.5 * (b + next)).max(0.0);
+                // Either order of b works.
+                (hi * hi - lo * lo).abs()
+            })
+            .collect();
+        if weights.iter().sum::<f64>() == 0.0 {
+            // Every sample at the same b: no annuli to weigh, count them equally.
+            weights = vec![1.0; n];
+        }
         self.grid
             .iter()
             .map(|row| {
                 let mut w = [0.0; 4];
                 let mut total = 0.0;
-                for (ib, class) in row.iter().enumerate() {
-                    let b = self.impact_parameters[ib];
-                    let db = if self.impact_parameters.len() > 1 {
-                        let lo = if ib > 0 { 0.5 * (b + self.impact_parameters[ib - 1]) } else { 0.0 };
-                        let hi = if ib + 1 < self.impact_parameters.len() {
-                            0.5 * (b + self.impact_parameters[ib + 1])
-                        } else {
-                            b + 0.5 * (b - self.impact_parameters[ib - 1])
-                        };
-                        hi * hi - lo * lo
-                    } else {
-                        1.0
-                    };
+                for (class, db) in row.iter().zip(&weights) {
                     let k = match class {
                         OutcomeClass::Captured => 0,
                         OutcomeClass::Ejected => 1,
@@ -910,6 +924,36 @@ mod tests {
             }
             other => panic!("expected an escape, got {other:?}"),
         }
+    }
+
+    /// Each sample of a sweep stands for the annulus between the midpoints
+    /// to its neighbours, the end samples for half a spacing beyond the ends:
+    /// a sweep that starts far from b = 0 must not credit its first sample
+    /// with the whole inner disc.
+    #[test]
+    fn sweep_fractions_weight_the_swept_annuli() {
+        use OutcomeClass::*;
+        let one_row =
+            |bs: Vec<f64>, row: Vec<OutcomeClass>| SweepResult { impact_parameters: bs, v_infinities: vec![1.0], grid: vec![row] };
+        let area = |lo: f64, hi: f64| hi * hi - lo * lo;
+        let bs = vec![19.0, 20.0, 21.0, 22.0, 23.0, 24.0];
+        let row = vec![Captured, Ejected, Ejected, Ejected, Ejected, Merged];
+        let f = one_row(bs.clone(), row.clone()).cross_section_fractions()[0];
+        let total = area(18.5, 24.5);
+        assert_relative_eq!(f[0], area(18.5, 19.5) / total, max_relative = 1e-12);
+        assert_relative_eq!(f[2], area(23.5, 24.5) / total, max_relative = 1e-12);
+        assert_relative_eq!(f.iter().sum::<f64>(), 1.0, max_relative = 1e-12);
+        // Listing b from high to low changes nothing.
+        let g = one_row(bs.into_iter().rev().collect(), row.into_iter().rev().collect()).cross_section_fractions()[0];
+        for (a, b) in g.iter().zip(&f) {
+            assert_relative_eq!(*a, *b, max_relative = 1e-12);
+        }
+        // A sweep from b = 0: the first sample covers the disc out to the first midpoint.
+        let f = one_row(vec![0.0, 1.0, 2.0], vec![Captured, Ejected, Ejected]).cross_section_fractions()[0];
+        assert_relative_eq!(f[0], area(0.0, 0.5) / area(0.0, 2.5), max_relative = 1e-12);
+        // Repeated b values have no annuli to weigh: count them equally.
+        let f = one_row(vec![5.0, 5.0], vec![Captured, Ejected]).cross_section_fractions()[0];
+        assert_eq!(f, [0.5, 0.5, 0.0, 0.0]);
     }
 
     fn elements_from_launch(mu: f64, r: Vec3, v: Vec3) -> f64 {
