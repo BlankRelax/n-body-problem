@@ -831,9 +831,18 @@ impl App {
         *current != before
     }
 
-    fn body_combo(&self, ui: &mut egui::Ui, id: &str, current: &mut Option<BodyId>, exclude: Option<BodyId>) {
+    /// A drop-down of the bodies (less `exclude`); with `allow_none` it also
+    /// offers "(none)". A choice that names a body no longer in the system
+    /// is dropped first, so it never points at a deleted body.
+    fn body_combo(&self, ui: &mut egui::Ui, id: &str, current: &mut Option<BodyId>, exclude: Option<BodyId>, allow_none: bool) {
+        if current.is_some_and(|i| self.sim.system.get(i).is_none()) {
+            *current = None;
+        }
         let name_of = |b: Option<BodyId>| b.and_then(|i| self.sim.system.get(i)).map(|b| b.name.clone()).unwrap_or_else(|| "(none)".into());
         egui::ComboBox::from_id_salt(id).selected_text(name_of(*current)).show_ui(ui, |ui| {
+            if allow_none {
+                ui.selectable_value(current, None, "(none)");
+            }
             for b in self.sim.system.bodies() {
                 if Some(b.id()) == exclude {
                     continue;
@@ -865,11 +874,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("primary");
             let mut p = self.lagrange_primary;
-            self.body_combo(ui, "lag_primary", &mut p, None);
+            self.body_combo(ui, "lag_primary", &mut p, None, false);
             self.lagrange_primary = p;
             ui.label("secondary");
             let mut s = self.lagrange_secondary;
-            self.body_combo(ui, "lag_secondary", &mut s, self.lagrange_primary);
+            self.body_combo(ui, "lag_secondary", &mut s, self.lagrange_primary, false);
             self.lagrange_secondary = s;
         });
         if let Some((p, s)) = self.lagrange_pair().map(|(p, s)| (p.clone(), s.clone())) {
@@ -1060,7 +1069,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("orbit around");
             let mut target = self.orbit_target;
-            self.body_combo(ui, "orbit_target", &mut target, Some(id));
+            self.body_combo(ui, "orbit_target", &mut target, Some(id), true);
             self.orbit_target = target;
             if let Some(t) = target {
                 if ui.button("Circularise").on_hover_text("set the velocity for a circular orbit at the current distance").clicked() {
@@ -1154,7 +1163,7 @@ impl App {
             ui.end_row();
             ui.label("orbit around");
             let mut around = self.new_around;
-            self.body_combo(ui, "newaround", &mut around, None);
+            self.body_combo(ui, "newaround", &mut around, None, true);
             self.new_around = around;
             ui.end_row();
             if self.new_around.is_some() {
@@ -1196,10 +1205,7 @@ impl App {
                 }
             }
             if ui.button("Clear all").clicked() {
-                self.sim.system.clear();
-                self.trails.clear();
-                self.selected = None;
-                self.sim.reset_baseline();
+                self.clear_all();
             }
         });
         if self.lagrange_pair().is_some() {
@@ -1222,6 +1228,19 @@ impl App {
                 }
             });
         }
+    }
+
+    /// Empty the system and forget everything that pointed into it: the
+    /// selection and trails, the orbit targets of the editor and of "Add a
+    /// body", and a launch point chosen on the view.
+    fn clear_all(&mut self) {
+        self.sim.system.clear();
+        self.trails.clear();
+        self.selected = None;
+        self.new_around = None;
+        self.orbit_target = None;
+        self.spawn = None;
+        self.sim.reset_baseline();
     }
 
     fn build_new_body(&mut self) -> Result<BodyId, String> {
@@ -2215,6 +2234,45 @@ mod tests {
             assert_eq!(d.time, app.sim.system.time);
         }
         assert!(app.sim.system.time > 0.0);
+    }
+
+    /// "Clear all" must forget every id that pointed into the old system,
+    /// so that "Add body" works again on the empty canvas: with no orbit
+    /// target the new body goes to the explicit position and velocity.
+    #[test]
+    fn clear_all_forgets_the_old_bodies_and_add_body_works_again() {
+        let mut app = App::new();
+        assert!(app.new_around.is_some() && app.orbit_target.is_some());
+        app.spawn = Some(Vec3::X);
+        app.clear_all();
+        assert_eq!(app.sim.system.len(), 0);
+        assert!(app.new_around.is_none() && app.orbit_target.is_none() && app.spawn.is_none());
+        app.new_pos = [1.0, 2.0, 3.0];
+        app.new_vel = [0.0, 0.5, 0.0];
+        let id = app.build_new_body().expect("a body at an explicit position");
+        let b = app.sim.system.get(id).expect("added");
+        assert_eq!(b.position, Vec3::new(1.0, 2.0, 3.0) * app.units.length);
+        assert_eq!(b.velocity, Vec3::new(0.0, 0.5, 0.0) * app.units.velocity());
+    }
+
+    /// A body combo whose choice names a deleted body drops the choice
+    /// rather than showing "(none)" over a stale id; a live choice is kept.
+    #[test]
+    fn body_combo_drops_a_stale_id() {
+        let mut app = App::new();
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        let sun = app.sim.system.find("Sun").map(|b| b.id()).expect("Sun");
+        app.sim.system.remove(earth);
+        let ctx = egui::Context::default();
+        let (mut around, mut target) = (Some(earth), Some(sun));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.body_combo(ui, "newaround", &mut around, None, true);
+                app.body_combo(ui, "orbit_target", &mut target, None, true);
+            });
+        });
+        assert_eq!(around, None);
+        assert_eq!(target, Some(sun));
     }
 
     /// Trails hidden while the simulation runs and then shown again must not

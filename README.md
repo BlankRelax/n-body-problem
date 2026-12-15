@@ -347,7 +347,8 @@ save my_system.toml
   Lagrange points, follow it with the camera, or delete it. The "Add a body"
   section creates a new body either on a Keplerian orbit (semi-major axis,
   eccentricity, inclination) about any existing body, at an explicit
-  position and velocity, or straight onto L1–L5. The "Lagrange points"
+  position and velocity (choose "(none)" as the body to orbit), or straight
+  onto L1–L5; "Clear all" empties the canvas. The "Lagrange points"
   section picks the primary–secondary pair, reports the mass ratio and
   Routh stability, and toggles the overlay and the co-rotating frame (in
   which trails are drawn too, so Trojans trace tadpoles and horseshoe
@@ -425,7 +426,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 109 unit tests, among them:
+`cargo test --workspace` runs 111 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -500,4 +501,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
   trails hidden while running come back without a chord to their old end,
-  and the once-per-frame diagnostics follow the clock of an emptied system.
+  the once-per-frame diagnostics follow the clock of an emptied system,
+  "Clear all" forgets the ids that pointed into the old system so a body can
+  be added to the empty canvas, and a body combo drops a deleted body's id.
