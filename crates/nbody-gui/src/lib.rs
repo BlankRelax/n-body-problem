@@ -1285,7 +1285,32 @@ impl App {
                         format!("unbound: e = {:.3}, v∞ = {}", el.elements.e, self.fmt_speed(el.v_infinity.unwrap_or(0.0)))
                     };
                     ui.small(format!("relative to {}: {}", p.name, txt));
-                    ui.small(format!("Hill radius {}, rigid Roche limit {}", self.fmt_len(hill), self.fmt_len(roche)));
+                    let roche_fluid = orbit::roche_limit_fluid(p.radius(), p.mean_density(), b.mean_density());
+                    let soi = orbit::sphere_of_influence(el.elements.a.abs(), b.mass(), p.mass());
+                    ui.small(format!(
+                        "Hill radius {}, sphere of influence {}, Roche limit rigid {} / fluid {}",
+                        self.fmt_len(hill),
+                        self.fmt_len(soi),
+                        self.fmt_len(roche),
+                        self.fmt_len(roche_fluid)
+                    ));
+                    let d = b.position.distance(p.position);
+                    if d < roche {
+                        ui.label(
+                            egui::RichText::new(format!("inside the rigid Roche limit of {}: tides would pull it apart", p.name))
+                                .small()
+                                .color(Color32::from_rgb(230, 80, 80)),
+                        );
+                    } else if d < roche_fluid {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "inside the fluid Roche limit of {}: only a rigid body holds together here",
+                                p.name
+                            ))
+                            .small()
+                            .color(Color32::from_rgb(240, 170, 60)),
+                        );
+                    }
                 }
             }
         }
@@ -2846,5 +2871,45 @@ mod tests {
         );
         assert!(shown.contains(&expected), "{expected:?} not in {shown:?}");
         assert!(shown.contains("Coriolis") && shown.contains("2020 XL5"), "{shown:?}");
+    }
+
+    /// The body editor's stability line gives the fluid Roche limit and the
+    /// sphere of influence as well, and flags a body inside a Roche limit:
+    /// nothing for the Moon where it is, the fluid flag between the two
+    /// limits (2.44 R (ρ_E/ρ_M)^{1/3} ≈ 2.9 Earth radii), the rigid one
+    /// within (2 ρ_E/ρ_M)^{1/3} ≈ 1.5 Earth radii.
+    #[test]
+    fn body_editor_flags_a_body_inside_the_roche_limit() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth-Moon".into());
+        let earth = app.sim.system.find("Earth").cloned().expect("Earth");
+        let moon = app.sim.system.find("Moon").cloned().expect("Moon");
+        let rigid = orbit::roche_limit_rigid(earth.radius(), earth.mean_density(), moon.mean_density());
+        let fluid = orbit::roche_limit_fluid(earth.radius(), earth.mean_density(), moon.mean_density());
+        assert!(earth.radius() < rigid && rigid < fluid && fluid < moon.position.distance(earth.position));
+        app.selected = Some(moon.id());
+        app.orbit_target = Some(earth.id());
+        let ctx = egui::Context::default();
+        let shown = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames")).join("\n")
+        };
+        let t = shown(&mut app);
+        let expected = format!("Roche limit rigid {} / fluid {}", app.fmt_len(rigid), app.fmt_len(fluid));
+        assert!(t.contains("sphere of influence") && t.contains(&expected), "{expected:?} not in {t:?}");
+        assert!(!t.contains("inside the"), "{t:?}");
+        for (d, flag) in [
+            (0.5 * (rigid + fluid), "inside the fluid Roche limit of Earth"),
+            (0.5 * (earth.radius() + rigid), "inside the rigid Roche limit of Earth"),
+        ] {
+            app.sim.system.get_mut(moon.id()).unwrap().position = earth.position + Vec3::X * d;
+            let t = shown(&mut app);
+            assert!(t.contains(flag), "{flag:?} not in {t:?}");
+        }
     }
 }

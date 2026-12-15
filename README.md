@@ -360,21 +360,23 @@ save my_system.toml
   out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
-  on a circular orbit around another body, park it at one of the pair's
-  Lagrange points, follow it with the camera, or delete it. The "Add a body"
-  section creates a new body either on a Keplerian orbit (semi-major axis,
-  eccentricity, inclination) about any existing body, at an explicit
-  position and velocity (choose "(none)" as the body to orbit), or straight
-  onto L1–L5; "Clear all" empties the canvas. The "Lagrange points"
-  section picks the primary–secondary pair, reports the mass ratio and
-  Routh stability, says why L4 and L5 hold (hilltops that the Coriolis
-  force makes stable) and how fast a probe leaves L1, L2 and L3 (the
-  doubling time at each, for the chosen pair), notes where the points
-  appear in the Solar System, and toggles the overlay and the co-rotating
-  frame (in which trails are drawn too, so Trojans trace tadpoles and
-  horseshoe orbits look like horseshoes). On a phone-width screen the
-  side panels stack a vector's three components and scroll sideways to
-  any row that still will not fit.
+  on a circular orbit around another body (its osculating elements, Hill
+  radius, sphere of influence and rigid and fluid Roche limits relative to
+  that body are shown, with a warning when it sits inside a Roche limit),
+  park it at one of the pair's Lagrange points, follow it with the camera,
+  or delete it. The "Add a body" section creates a new body either on a
+  Keplerian orbit (semi-major axis, eccentricity, inclination) about any
+  existing body, at an explicit position and velocity (choose "(none)" as
+  the body to orbit), or straight onto L1–L5; "Clear all" empties the
+  canvas. The "Lagrange points" section picks the primary–secondary pair,
+  reports the mass ratio and Routh stability, says why L4 and L5 hold
+  (hilltops that the Coriolis force makes stable) and how fast a probe
+  leaves L1, L2 and L3 (the doubling time at each, for the chosen pair),
+  notes where the points appear in the Solar System, and toggles the
+  overlay and the co-rotating frame (in which trails are drawn too, so
+  Trojans trace tadpoles and horseshoe orbits look like horseshoes). On a
+  phone-width screen the side panels stack a vector's three components and
+  scroll sideways to any row that still will not fit.
 * **Right panel:** projectile mode. Either an arrival from infinity (set
   `v∞`, `b`, mass, material, approach direction and which side of the
   system to pass on; the two-body periapsis and deflection are predicted
@@ -450,7 +452,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 123 unit tests, among them:
+`cargo test --workspace` runs 124 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -542,5 +544,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   mass units read as names, the Barycentre button carries the trails, the
   view's centre and the launch point along with the bodies, a wheel fling
   of any size leaves the zoom positive, the scenario's description is
-  shown under the top bar and stays through Reset, and the Lagrange panel
-  quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3).
+  shown under the top bar and stays through Reset, the Lagrange panel
+  quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3),
+  and the body editor flags the Moon as inside Earth's fluid, then rigid,
+  Roche limit as it is moved inwards.
