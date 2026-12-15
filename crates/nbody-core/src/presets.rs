@@ -10,6 +10,7 @@ use crate::material::Material;
 use crate::orbit::{self, Elements};
 use crate::projectile;
 use crate::scenario::{AdaptiveSpec, BodySpec, OrbitSpec, ProjectileFileSpec, Scenario, SimulationSpec, UnitSpec, ViewSpec};
+use crate::structure;
 use crate::units::*;
 use crate::vector::Vec3;
 use rand::{Rng, SeedableRng};
@@ -1083,7 +1084,9 @@ pub fn projectile_flyby() -> Scenario {
 /// The canonical Moon-forming impact (Canup 2004): a Mars-mass impactor
 /// hitting the proto-Earth obliquely at close to the mutual escape speed.
 /// Here it is set up as a projectile so the collision model can be watched
-/// deciding between merging and a hit-and-run.
+/// turning a grazing hit-and-run into a merger: the bounce leaves the pair
+/// bound, so Theia falls back and merges at the second contact
+/// (graze-and-merge). The description quotes the numbers that decide it.
 pub fn giant_impact() -> Scenario {
     let units = UnitSpec::new("km", "earth", "hour");
     let u = units.resolve().expect("known units");
@@ -1098,12 +1101,26 @@ pub fn giant_impact() -> Scenario {
     let angle = 45f64.to_radians();
     // Angular momentum: b v∞ = r v sin θ at contact.
     let b = r_contact * v_contact * angle.sin() / v_inf;
+    // What the Physical regime map (collision::physical_merges) makes of
+    // it: grazing above sin θ = R_t / (R_t + R_p), so a hit-and-run bounce
+    // with the pair's restitution sqrt(e_t e_p), after which the relative
+    // speed is sqrt(e² cos² θ + sin² θ) v_contact.
+    let b_crit = r_earth / (r_earth + r_theia);
+    let fit = |m: f64, r: f64| {
+        structure::fit_two_layer(Material::Iron, Material::Rock, m * u.mass, r * u.length).expect("the fit the body spec makes")
+    };
+    let restitution = (fit(m_earth, r_earth).restitution() * fit(m_theia, r_theia).restitution()).sqrt();
+    let v_after = (restitution * restitution * angle.cos().powi(2) + angle.sin().powi(2)).sqrt() * v_contact;
     Scenario {
         name: "Giant impact".into(),
         description: format!(
-            "A Mars-sized body of a tenth of an Earth mass strikes the 0.9-Earth-mass proto-Earth at a 45-degree angle and {:.2} times their mutual escape speed ({:.1} km/s at contact), the canonical Moon-forming impact. Press Launch: the physical collision model decides whether the pair merges or Theia survives a hit-and-run; the merger's layers differentiate, iron sinking to the core.",
+            "A Mars-sized body of a tenth of an Earth mass strikes the 0.9-Earth-mass proto-Earth at a 45-degree angle and {:.2} times their mutual escape speed ({:.1} km/s at contact), the canonical Moon-forming impact. Theia arrives as the scenario's projectile: launch it and watch for two contacts. The first is a hit-and-run: too fast to merge outright, and grazing by the Leinhardt-Stewart rule (sin 45° = {:.2} is above R_Earth/(R_Earth + R_Theia) = {:.2}), so Theia bounces off. But the bounce (e = {:.2} for these iron-cored bodies) takes about half of the speed along the normal and leaves the pair at {:.2} of the escape speed, bound, so Theia falls back and merges at the second contact some five hours later: the graze-and-merge route the real Moon-forming impact is thought to have taken. The remnant's layers then differentiate, iron sinking to the core.",
             v_contact / v_esc,
-            v_contact * u.velocity() / 1e3
+            v_contact * u.velocity() / 1e3,
+            angle.sin(),
+            b_crit,
+            restitution,
+            v_after / v_esc
         ),
         units,
         simulation: SimulationSpec {

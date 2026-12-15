@@ -195,7 +195,29 @@ Two spheres collide when `|r_ij| < R_i + R_j`. Three resolutions exist:
   impacts slower than the mutual escape speed `sqrt(2G(m_i+m_j)/(R_i+R_j))`
   always merge; faster impacts merge when non-grazing and hit-and-run (bounce)
   when grazing, with the grazing boundary `sin θ > R_target / (R_target +
-  R_projectile)`. Catastrophic disruption and fragmentation are not modelled.
+  R_projectile)`, the angle at which the projectile's centre passes the
+  target's surface (30° for equal spheres, 41° for Theia on the proto-Earth),
+  so a fast impact merges at any angle below that and not only head-on.
+  Catastrophic disruption and fragmentation are not modelled.
+
+  A hit-and-run is resolved as the bounce above, so it only frees the
+  projectile when the pair is left unbound. The relative speed after the
+  bounce is `v sqrt(e² cos² θ + sin² θ)`, below the escape speed whenever
+  `v < v_esc / sqrt(e² cos² θ + sin² θ)` (1.26 v_esc at 45° with e = 0.51),
+  and the pair is then bound on an orbit whose periapsis lies inside the
+  target (the projectile left the surface moving outward), so it falls back
+  and the second contact, at a speed below escape since the pair is bound,
+  merges. That is the *graze-and-merge* of Leinhardt & Stewart (2012,
+  section 5.1: the bodies "hit, separate as nearly intact bodies with
+  decreased velocity, and then merge upon a second collision"), emerging
+  from the two rules rather than imposed as a fitted transition speed; its
+  upper edge is set by the restitution. The giant-impact preset, a tenth of
+  an Earth mass at 45° and 1.04 v_esc, is the canonical Moon-forming impact
+  (Canup 2004 favoured an angle near 45°, a speed at infinity below 4 km/s
+  and an impactor of 0.11 to 0.14 Earth masses) and does exactly this: a
+  bounce 6.4 h into the run (9.5 against 9.1 km/s, e = 0.51) that leaves
+  the pair at 0.83 v_esc, then the merger at 11.1 h (7.6 km/s, 63°), two
+  entries in the collision log (`giant_impact_bounces_then_merges`).
 
 Overlaps are found at the end of a step, when the centres are already inside
 `D = R_i + R_j`. The speed and angle that the regime decision uses, and that
@@ -373,6 +395,7 @@ it in the scenario.
 
 * Barnes, J. & Hut, P. (1986), *Nature* 324, 446.
 * Aarseth, S. J., Hénon, M. & Wielen, R. (1974), *A&A* 37, 183 (Plummer sampling).
+* Canup, R. M. (2004), *Icarus* 168, 433 (the canonical Moon-forming impact).
 * Chenciner, A. & Montgomery, R. (2000), *Ann. Math.* 152, 881 (figure eight).
 * Hairer, E., Lubich, C. & Wanner, G. (2006), *Geometric Numerical Integration*, Springer.
 * Leinhardt, Z. M. & Stewart, S. T. (2012), *ApJ* 745, 79 (collision regimes).

@@ -67,7 +67,7 @@ cargo build --release            # builds nbody (CLI) and nbody-desktop (GUI)
 | Chaos | `pythagorean`, `sitnikov` |
 | Rosettes | `klemperer` (five stars on a pentagon), `rosette` (eight petals of eccentric orbits) |
 | Stars and galaxies | `binary-planet`, `kepler-16` (circumbinary planet), `plummer`, `galaxy-collision` (tidal tails) |
-| Projectiles and impacts | `projectile-capture`, `projectile-flyby`, `giant-impact` (Theia hits the proto-Earth) |
+| Projectiles and impacts | `projectile-capture`, `projectile-flyby`, `giant-impact` (Theia grazes the proto-Earth, falls back and merges) |
 
 `nbody repl` opens a shell where you can `add`, `set`, `run`, `projectile`
 and `save` interactively; a body whose name has a space in it, such as the
@@ -144,11 +144,17 @@ needs a 0.8-Earth-radius iron core if iron and rock are uncompressed).
 (mass and momentum conserved exactly), bounces them (an impulsive collision
 with the materials' coefficients of restitution), or decides *physically*
 using the regime map of Leinhardt & Stewart (2012): slower than the mutual
-escape speed they cannot separate again and merge; faster, they merge if the
-hit is head-on and bounce off each other (hit-and-run) if it is grazing. The
-overlap is noticed at the end of a step, when the two are already inside each
-other, so the speed and angle that decide the outcome are worked back to the
-moment of contact. The energy lost in each event, and the orbital angular
+escape speed they cannot separate again and merge; faster, they merge unless
+the hit is grazing — an impact angle above `asin(R_target / (R_target +
+R_projectile))`, 30° for equal spheres — in which case they bounce apart (a
+hit-and-run). The bounce only frees the projectile if it leaves the pair
+unbound: a grazing hit not far above the escape speed loses enough speed in
+the bounce to stay bound, falls back and merges at the second contact, so
+the collision log shows a bounce and then a merger. That two-step
+*graze-and-merge* is what the `giant-impact` preset does, and the route the
+real Moon-forming impact is thought to have taken. The overlap is noticed at
+the end of a step, when the two are already inside each other, so the speed
+and angle that decide the outcome are worked back to the moment of contact. The energy lost in each event, and the orbital angular
 momentum a merger turns into the remnant's spin (which is not modelled), are
 booked separately, so the reported drifts are purely numerical. A pair that
 settles into resting contact in bounce mode bounces again every step; the

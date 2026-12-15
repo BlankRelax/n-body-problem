@@ -1,5 +1,5 @@
 name = "Giant impact"
-description = "A Mars-sized body of a tenth of an Earth mass strikes the 0.9-Earth-mass proto-Earth at a 45-degree angle and 1.04 times their mutual escape speed (9.5 km/s at contact), the canonical Moon-forming impact. Press Launch: the physical collision model decides whether the pair merges or Theia survives a hit-and-run; the merger's layers differentiate, iron sinking to the core."
+description = "A Mars-sized body of a tenth of an Earth mass strikes the 0.9-Earth-mass proto-Earth at a 45-degree angle and 1.04 times their mutual escape speed (9.5 km/s at contact), the canonical Moon-forming impact. Theia arrives as the scenario's projectile: launch it and watch for two contacts. The first is a hit-and-run: too fast to merge outright, and grazing by the Leinhardt-Stewart rule (sin 45° = 0.71 is above R_Earth/(R_Earth + R_Theia) = 0.65), so Theia bounces off. But the bounce (e = 0.51 for these iron-cored bodies) takes about half of the speed along the normal and leaves the pair at 0.83 of the escape speed, bound, so Theia falls back and merges at the second contact some five hours later: the graze-and-merge route the real Moon-forming impact is thought to have taken. The remnant's layers then differentiate, iron sinking to the core."
 
 [units]
 length = "km"

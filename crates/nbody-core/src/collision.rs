@@ -16,9 +16,16 @@
 //! * **Physical** (default): the regime map of Leinhardt & Stewart (2012,
 //!   *ApJ* 745, 79) without fragmentation. If the impact speed is below the
 //!   mutual escape speed the bodies cannot separate again, so they merge;
-//!   faster impacts merge when they are not grazing and *hit-and-run*
-//!   (bounce) when they are. Catastrophic disruption is not modelled: a fast
-//!   head-on impact accretes instead of shattering.
+//!   faster impacts merge unless they are grazing, `sin θ > R_t / (R_t +
+//!   R_p)` (above 30° for equal spheres), in which case they *hit and run*:
+//!   a bounce with the materials' restitution. The bounce only frees the
+//!   projectile if it leaves the pair unbound; a grazing hit not far above
+//!   the escape speed (below `v_esc / sqrt(e² cos² θ + sin² θ)`) keeps the
+//!   pair bound, so the projectile falls back and merges at the second
+//!   contact. That two-step *graze-and-merge* of Leinhardt & Stewart emerges
+//!   from the two rules rather than being imposed as a transition speed; the
+//!   giant-impact preset does it. Catastrophic disruption is not modelled: a
+//!   fast head-on impact accretes instead of shattering.
 
 use crate::body::{Body, BodyId, BodyKind};
 use crate::system::NBodySystem;
