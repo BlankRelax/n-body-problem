@@ -452,7 +452,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 124 unit tests, among them:
+`cargo test --workspace` runs 125 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -524,7 +524,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   rejected with an error rather than a panic. After `G` or the softening
   changes, every integrator steps exactly as a fresh run would.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
-  it was.
+  it was; `sweep` builds its projectile from every option typed, taking the
+  `vinf` and `b` ranges itself, so it runs on a scenario without a
+  `[projectile]` from `mass=` alone and overrides a launched projectile's
+  material, name and direction rather than dropping them.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on

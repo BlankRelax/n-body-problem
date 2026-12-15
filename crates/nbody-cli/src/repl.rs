@@ -44,6 +44,7 @@ pub const HELP: &str = r#"Commands (quantities in the scenario's units; angles i
   projectile vinf=<v> b=<b> (mass=<m>|radius=<r>) [material=] [core=] [name=] [dir=x,y,z] [offset=x,y,z] [dist=<d>]
   outcome                           status of the latest projectile
   sweep vinf=<lo>:<hi>:<n> b=<lo>:<hi>:<n> [maxtime=<t>] [log] [projectile options]
+                                    outcome grid; each run starts from a copy of the current system
 
   materials | presets
   save <file.toml> | load <file.toml | preset-name>
@@ -466,7 +467,7 @@ impl Shell {
             "sweep" => {
                 let (flags, kv) = parse_kv(args);
                 let log = flags.iter().any(|f| f.eq_ignore_ascii_case("log"));
-                let template = self.projectile_from_args(&kv).or_else(|e| self.projectile.clone().ok_or(e))?;
+                let template = self.projectile_template(&kv)?;
                 let bs = parse_range(kv.get("b").ok_or_else(|| anyhow!("b=lo:hi:n"))?, log)?
                     .into_iter()
                     .map(|b| b * u.length)
@@ -513,6 +514,24 @@ impl Shell {
     }
 
     pub fn projectile_from_args(&self, kv: &HashMap<String, String>) -> Result<ProjectileSpec> {
+        self.projectile_spec(kv, false)
+    }
+
+    /// The projectile a sweep varies: every option `projectile` takes
+    /// except `vinf` and `b`, which the sweep's ranges set cell by cell (so
+    /// a range given for either is not an error here). Anything not given
+    /// falls back to the loaded `[projectile]`, as it does for `projectile`.
+    pub fn projectile_template(&self, kv: &HashMap<String, String>) -> Result<ProjectileSpec> {
+        let mut kv = kv.clone();
+        for key in ["vinf", "v_inf", "b"] {
+            kv.remove(key);
+        }
+        self.projectile_spec(&kv, true)
+    }
+
+    /// For a `template` a missing `vinf` gets a placeholder, since the
+    /// sweep overwrites it; otherwise it is an error.
+    fn projectile_spec(&self, kv: &HashMap<String, String>, template: bool) -> Result<ProjectileSpec> {
         let u = self.units.sys;
         let base = self.projectile.clone();
         let structure = if kv.contains_key("mass") || kv.contains_key("radius") {
@@ -524,7 +543,11 @@ impl Shell {
         };
         let v_inf = match kv.get("vinf").or(kv.get("v_inf")) {
             Some(s) => parse_f64(s, "vinf")? * u.velocity(),
-            None => base.as_ref().map(|b| b.v_infinity).ok_or_else(|| anyhow!("give vinf=<speed>"))?,
+            None => match base.as_ref().map(|b| b.v_infinity) {
+                Some(v) => v,
+                None if template => u.velocity(),
+                None => bail!("give vinf=<speed>"),
+            },
         };
         let b = match kv.get("b") {
             Some(s) => parse_f64(s, "b")? * u.length,
@@ -638,5 +661,32 @@ mod tests {
         let periapsis = 2.77 * (1.0 - 0.08) * nbody_core::units::AU;
         assert!((ceres.position.distance(sun.position) / periapsis - 1.0).abs() < 1e-9);
         assert!(sh.sim.energy_error().abs() < 1e-12);
+    }
+
+    /// `sweep` builds its projectile from every option typed and leaves the
+    /// `vinf` and `b` ranges to its own parser: on a scenario without a
+    /// `[projectile]` it runs from `mass=` alone (the CLI never passes a
+    /// `vinf` at all), and after a `projectile` the options typed override
+    /// the launched one instead of being dropped, while the rest still fall
+    /// back to it.
+    #[test]
+    fn sweep_takes_its_projectile_options_with_ranges() {
+        let mut sh = shell("inner-solar-system");
+        let kv = |s: &str| parse_kv(&s.split_whitespace().collect::<Vec<_>>()).1;
+        let t = sh.projectile_template(&kv("vinf=0.5:2:2 b=1:3:2 mass=1e-9")).unwrap();
+        assert!((t.structure.mass() / (1e-9 * nbody_core::units::M_SUN) - 1.0).abs() < 1e-12);
+        assert!(sh.projectile_template(&kv("mass=1e-6")).is_ok());
+        assert!(sh.projectile_template(&kv("vinf=0.5:2:2 b=1:3:2")).is_err(), "nothing to build the projectile from");
+        assert!(sh.projectile_from_args(&kv("mass=1e-6")).is_err(), "a launch still needs its vinf");
+        assert!(sh.execute("sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 maxtime=0.01").unwrap());
+
+        assert!(sh.execute("projectile vinf=2 b=0.4 mass=1e-9 material=rock name=Rock").unwrap());
+        let t = sh.projectile_template(&kv("vinf=0.5:2:2 b=1:3:2 mass=2e-9 material=ice name=Snowball dir=0,1,0")).unwrap();
+        assert_eq!((t.name.as_str(), t.structure.surface_material().name()), ("Snowball", "ice"));
+        assert!((t.structure.mass() / (2e-9 * nbody_core::units::M_SUN) - 1.0).abs() < 1e-12);
+        assert_eq!(t.direction, Vec3::Y);
+        let t = sh.projectile_template(&kv("vinf=0.5:2:2 b=1:3:2")).unwrap();
+        assert_eq!((t.name.as_str(), t.structure.surface_material().name()), ("Rock", "rock"));
+        assert!((t.v_infinity / (2.0 * sh.units.sys.velocity()) - 1.0).abs() < 1e-12);
     }
 }

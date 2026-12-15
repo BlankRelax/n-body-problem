@@ -419,7 +419,7 @@ fn cmd_sweep(
 ) -> Result<()> {
     let (shell, _) = open(scenario)?;
     let u = shell.units.clone();
-    let template = shell.projectile_from_args(&kv).or_else(|e| shell.projectile.clone().ok_or(e))?;
+    let template = shell.projectile_template(&kv)?;
     let bs: Vec<f64> = repl::parse_range(b, log_b)?.into_iter().map(|x| x * u.sys.length).collect();
     let vs: Vec<f64> = repl::parse_range(v_inf, false)?.into_iter().map(|x| x * u.sys.velocity()).collect();
     let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
