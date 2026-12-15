@@ -461,7 +461,17 @@ impl Scenario {
     }
 
     /// Snapshot a live system as a scenario with explicit states and layers.
-    pub fn snapshot(system: &NBodySystem, config: &SimulationConfig, unit_spec: &UnitSpec, name: &str) -> Result<Scenario, ScenarioError> {
+    ///
+    /// `description` is carried through as the saved scenario's description
+    /// (pass the loaded scenario's, so a saved preset keeps its explanatory
+    /// text); when it is empty the snapshot is described by its clock time.
+    pub fn snapshot(
+        system: &NBodySystem,
+        config: &SimulationConfig,
+        unit_spec: &UnitSpec,
+        name: &str,
+        description: &str,
+    ) -> Result<Scenario, ScenarioError> {
         let u = unit_spec.resolve()?;
         let bodies = system
             .bodies()
@@ -494,7 +504,7 @@ impl Scenario {
         let g = if (system.g / G_SI - 1.0).abs() > 1e-9 { Some(g_units) } else { None };
         Ok(Scenario {
             name: name.to_string(),
-            description: format!("snapshot at t = {} s", system.time),
+            description: if description.is_empty() { format!("snapshot at t = {} s", system.time) } else { description.to_string() },
             units: unit_spec.clone(),
             simulation: SimulationSpec {
                 integrator: config.integrator,
@@ -583,7 +593,7 @@ max_time = 20
     fn snapshot_round_trip_preserves_state() {
         let sc = Scenario::from_toml(SAMPLE).unwrap();
         let built = sc.build().unwrap();
-        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap").unwrap();
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc.description).unwrap();
         let text = snap.to_toml().unwrap();
         let again = Scenario::from_toml(&text).unwrap().build().unwrap();
         for (a, b) in built.system.bodies().iter().zip(again.system.bodies()) {
@@ -592,6 +602,22 @@ max_time = 20
             assert!((a.velocity - b.velocity).norm() < 1e-9 * AU / YEAR);
             assert_relative_eq!(a.mass(), b.mass(), max_relative = 1e-9);
         }
+    }
+
+    /// A saved scenario keeps the explanatory text of the one it was loaded
+    /// from; only a scenario without one is described by its clock time.
+    #[test]
+    fn snapshot_keeps_the_scenario_description() {
+        let mut sc = Scenario::from_toml(SAMPLE).unwrap();
+        sc.description = "What to look for: the Earth comes back to where it started.".to_string();
+        let mut built = sc.build().unwrap();
+        built.system.time = 3.0;
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc.description).unwrap();
+        assert_eq!(snap.description, sc.description);
+        let again = Scenario::from_toml(&snap.to_toml().unwrap()).unwrap();
+        assert_eq!(again.description, sc.description);
+        let bare = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", "").unwrap();
+        assert_eq!(bare.description, "snapshot at t = 3 s");
     }
 
     #[test]

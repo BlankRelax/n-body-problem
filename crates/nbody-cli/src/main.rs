@@ -218,7 +218,7 @@ fn run() -> Result<()> {
                     (Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() }, "empty system".to_string())
                 }
             };
-            let mut shell = Shell::from_built(sc.build()?, name)?;
+            let mut shell = Shell::from_built(sc.build()?, name, sc.description.clone())?;
             shell.run()
         }
     }
@@ -227,7 +227,7 @@ fn run() -> Result<()> {
 fn open(scenario: &str) -> Result<(Shell, Scenario)> {
     let sc = Shell::load_scenario(scenario)?;
     let name = if sc.name.is_empty() { scenario.to_string() } else { sc.name.clone() };
-    let shell = Shell::from_built(sc.build()?, name)?;
+    let shell = Shell::from_built(sc.build()?, name, sc.description.clone())?;
     Ok((shell, sc))
 }
 
@@ -314,7 +314,7 @@ fn cmd_run(
     print!("{}", report::collisions(&shell.sim, &u));
     print!("{}", report::elements_table(&shell.sim.system, None, &u));
     if let Some(path) = save {
-        Scenario::snapshot(&shell.sim.system, shell.sim.config(), &u.spec, &shell.name)?.save(&path)?;
+        Scenario::snapshot(&shell.sim.system, shell.sim.config(), &u.spec, &shell.name, &shell.description)?.save(&path)?;
         println!("saved final state to {}", path.display());
     }
     Ok(())

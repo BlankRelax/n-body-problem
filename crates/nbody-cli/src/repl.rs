@@ -72,6 +72,8 @@ pub struct Shell {
     pub sim: Simulation,
     pub units: Units,
     pub name: String,
+    /// The loaded scenario's description, carried into `save`d files.
+    pub description: String,
     pub projectile: Option<ProjectileSpec>,
     pub projectile_max_time: Option<f64>,
     pub quiet: bool,
@@ -139,12 +141,13 @@ pub fn parse_range(s: &str, log: bool) -> Result<Vec<f64>> {
 }
 
 impl Shell {
-    pub fn from_built(built: Built, name: String) -> Result<Shell> {
+    pub fn from_built(built: Built, name: String, description: String) -> Result<Shell> {
         let units = Units::new(built.unit_spec.clone())?;
         Ok(Shell {
             sim: Simulation::new(built.system, built.config),
             units,
             name,
+            description,
             projectile: built.projectile,
             projectile_max_time: built.projectile_max_time,
             quiet: false,
@@ -484,7 +487,7 @@ impl Shell {
             }
             "save" => {
                 let path = args.first().ok_or_else(|| anyhow!("save <file.toml>"))?;
-                let sc = Scenario::snapshot(&self.sim.system, self.sim.config(), &self.units.spec, &self.name)?;
+                let sc = Scenario::snapshot(&self.sim.system, self.sim.config(), &self.units.spec, &self.name, &self.description)?;
                 sc.save(path)?;
                 println!("saved {} bodies to {path}", self.sim.system.len());
             }
@@ -493,7 +496,7 @@ impl Shell {
                 let sc = Self::load_scenario(arg)?;
                 let name = if sc.name.is_empty() { arg.to_string() } else { sc.name.clone() };
                 let built = sc.build()?;
-                *self = Shell::from_built(built, name)?;
+                *self = Shell::from_built(built, name, sc.description)?;
                 print!("{}", report::body_table(&self.sim.system, &self.units));
             }
             "units" => {
@@ -615,7 +618,7 @@ mod tests {
 
     fn shell(preset: &str) -> Shell {
         let sc = presets::preset(preset).expect("preset");
-        let mut shell = Shell::from_built(sc.build().expect("builds"), sc.name.clone()).expect("units");
+        let mut shell = Shell::from_built(sc.build().expect("builds"), sc.name.clone(), sc.description.clone()).expect("units");
         shell.quiet = true;
         shell
     }

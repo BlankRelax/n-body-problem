@@ -286,7 +286,7 @@ max_time = 30.0
 `nbody preset <name> -o file.toml` writes any preset out as a starting point;
 the `scenarios/` directory holds all of them. `nbody run ... --save` and the
 shell's `save` command snapshot a live system with explicit states and
-layers.
+layers; the saved file keeps the loaded scenario's description.
 
 ---
 
@@ -414,7 +414,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 95 unit tests, among them:
+`cargo test --workspace` runs 96 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
