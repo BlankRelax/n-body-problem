@@ -244,7 +244,8 @@ impl PairScanner {
             let reach = ri + r_max;
             for &b in &self.order[k + 1..] {
                 let j = b as usize;
-                if !(pos[j].x - pi.x < reach) {
+                let dx = pos[j].x - pi.x;
+                if dx >= reach || dx.is_nan() {
                     break;
                 }
                 let sum = ri + radius[j];
@@ -264,7 +265,7 @@ impl PairScanner {
     /// time and is not examined.
     pub fn time_to_contact(&mut self, pos: &[Vec3], vel: &[Vec3], radius: &[f64], horizon: f64) -> f64 {
         let v_max = vel.iter().map(|v| v.norm_sq()).fold(0.0, f64::max).sqrt();
-        if !(v_max > 0.0) {
+        if v_max == 0.0 {
             return f64::INFINITY; // nothing moves, so nothing closes
         }
         self.sort(pos);
@@ -277,7 +278,8 @@ impl PairScanner {
             let reach = ri + r_max + closing;
             for &b in &self.order[k + 1..] {
                 let j = b as usize;
-                if !(pos[j].x - pi.x < reach) {
+                let dx = pos[j].x - pi.x;
+                if dx >= reach || dx.is_nan() {
                     break;
                 }
                 let r = pos[j] - pi;
