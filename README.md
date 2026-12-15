@@ -209,7 +209,9 @@ smallest to the largest `b`, weighted by `2πb db`).
   RK4 (4 evaluations, non-symplectic). Fixed step or adaptive
   `Δt = η · min_ij sqrt(r_ij³ / G(m_i + m_j))`.
 * **Conservation tracking:** energy, momentum and angular momentum drift
-  relative to a baseline, net of collision bookkeeping.
+  relative to a baseline, net of collision bookkeeping; the diagnostics
+  gather their O(N) sums in one pass, the potential allocates nothing, and
+  the GUI computes them once per frame.
 * **Units:** SI inside; scenario files pick any unit system (au / solar
   masses / years, km / kg / hours, pc / solar masses / Myr, ...). `G` can be
   overridden for textbook problems with `G = 1`.
@@ -416,7 +418,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 104 unit tests, among them:
+`cargo test --workspace` runs 105 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -481,6 +483,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   changes, every integrator steps exactly as a fresh run would.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
   it was.
+* **Diagnostics** gathered in one pass equal the system's own sums bit for
+  bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame), and

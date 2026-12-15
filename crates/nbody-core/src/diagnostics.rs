@@ -30,20 +30,37 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    /// The O(N) sums are gathered in one pass over the bodies, term for term
+    /// as the system's own `kinetic_energy`, `momentum`, `angular_momentum`,
+    /// `center_of_mass` and `com_velocity` would add them; the potential is
+    /// the one O(N²) term.
     pub fn compute(s: &NBodySystem) -> Diagnostics {
-        let kinetic = s.kinetic_energy();
+        let mut total_mass = 0.0;
+        let mut kinetic = 0.0;
+        let mut momentum = Vec3::ZERO;
+        let mut angular_momentum = Vec3::ZERO;
+        let mut weighted_position = Vec3::ZERO;
+        for b in s.bodies() {
+            total_mass += b.mass();
+            kinetic += b.kinetic_energy();
+            momentum += b.momentum();
+            angular_momentum += b.angular_momentum(Vec3::ZERO);
+            weighted_position += b.position * b.mass();
+        }
         let potential = s.potential_energy();
+        let (center_of_mass, com_velocity) =
+            if total_mass > 0.0 { (weighted_position / total_mass, momentum / total_mass) } else { (Vec3::ZERO, Vec3::ZERO) };
         Diagnostics {
             time: s.time,
             bodies: s.len(),
-            total_mass: s.total_mass(),
+            total_mass,
             kinetic,
             potential,
             total: kinetic + potential,
-            momentum: s.momentum(),
-            angular_momentum: s.angular_momentum(),
-            center_of_mass: s.center_of_mass(),
-            com_velocity: s.com_velocity(),
+            momentum,
+            angular_momentum,
+            center_of_mass,
+            com_velocity,
             virial_ratio: if potential != 0.0 { 2.0 * kinetic / potential.abs() } else { f64::NAN },
         }
     }
@@ -136,6 +153,32 @@ mod tests {
     use super::*;
     use crate::body::Body;
     use crate::material::Material;
+
+    /// The one-pass sums must be the system's own, bit for bit, and the
+    /// allocation-free potential the force module's.
+    #[test]
+    fn diagnostics_equal_the_system_sums_exactly() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        let mut s = NBodySystem::new(1.0);
+        s.softening = 0.1;
+        for k in 0..40 {
+            let p = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            let v = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            s.add(Body::uniform(format!("b{k}"), Material::Rock, rng.gen_range(0.1..1.0), p, v).unwrap());
+        }
+        let d = Diagnostics::compute(&s);
+        assert_eq!(d.total_mass, s.total_mass());
+        assert_eq!(d.kinetic, s.kinetic_energy());
+        assert_eq!(d.potential, s.potential_energy());
+        assert_eq!(d.potential, crate::force::potential_energy(&s.positions(), &s.masses(), s.g, s.softening));
+        assert_eq!(d.momentum, s.momentum());
+        assert_eq!(d.angular_momentum, s.angular_momentum());
+        assert_eq!(d.center_of_mass, s.center_of_mass());
+        assert_eq!(d.com_velocity, s.com_velocity());
+        assert_eq!(d.total, d.kinetic + d.potential);
+        assert_eq!(Diagnostics::compute(&NBodySystem::new(1.0)).center_of_mass, Vec3::ZERO);
+    }
 
     #[test]
     fn virial_ratio_of_circular_binary_is_one() {

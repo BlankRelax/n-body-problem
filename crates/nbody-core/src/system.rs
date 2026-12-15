@@ -1,7 +1,6 @@
 //! The collection of bodies plus the constants that define the dynamics.
 
 use crate::body::{Body, BodyId};
-use crate::force;
 use crate::orbit::{self, Elements};
 use crate::vector::Vec3;
 
@@ -204,11 +203,21 @@ impl NBodySystem {
         self.bodies.iter().map(|b| b.kinetic_energy()).sum()
     }
 
-    /// Plummer-softened potential energy, consistent with the force law.
+    /// Plummer-softened potential energy, consistent with the force law:
+    /// the sum [`crate::force::potential_energy`] computes, taken straight off the
+    /// bodies so that nothing is allocated.
     pub fn potential_energy(&self) -> f64 {
-        let pos = self.positions();
-        let mass = self.masses();
-        force::potential_energy(&pos, &mass, self.g, self.softening)
+        let eps2 = self.softening * self.softening;
+        let mut u = 0.0;
+        for (i, a) in self.bodies.iter().enumerate() {
+            for b in &self.bodies[i + 1..] {
+                let r2 = a.position.distance_sq(b.position) + eps2;
+                if r2 > 0.0 {
+                    u -= self.g * a.mass() * b.mass() / r2.sqrt();
+                }
+            }
+        }
+        u
     }
 
     pub fn total_energy(&self) -> f64 {

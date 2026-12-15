@@ -14,6 +14,7 @@
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use nbody_core::body::{Body, BodyId, BodyKind};
 use nbody_core::collision::CollisionMode;
+use nbody_core::diagnostics::Diagnostics;
 use nbody_core::integrator::IntegratorKind;
 use nbody_core::material::Material;
 use nbody_core::orbit::{self, Elements};
@@ -259,6 +260,11 @@ pub struct App {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     file_path: String,
     energy_history: VecDeque<f32>,
+    /// The diagnostics of the simulation as it stands, with the step count,
+    /// system generation, `G` and softening they were computed for: the
+    /// O(N²) potential is taken once per frame while running and not at all
+    /// while paused, however many panels read it.
+    last_diag: Option<((u64, u64, f64, f64), Diagnostics)>,
     log: VecDeque<String>,
     error: Option<String>,
 
@@ -349,6 +355,7 @@ impl App {
             layout_initialised: false,
             file_path: "scenario.toml".into(),
             energy_history: VecDeque::new(),
+            last_diag: None,
             log: VecDeque::new(),
             error: None,
             #[cfg(target_arch = "wasm32")]
@@ -409,6 +416,7 @@ impl App {
                 self.new_around = built.system.most_massive().map(|b| b.id());
                 self.orbit_target = self.new_around;
                 self.sim = Simulation::new(built.system, built.config);
+                self.last_diag = None;
                 let hints = scenario.view.clone();
                 self.scenario = scenario;
                 self.scenario_name = name;
@@ -517,6 +525,20 @@ impl App {
 
     // ---- stepping ---------------------------------------------------------------------
 
+    /// `Simulation::diagnostics`, recomputed only when a step, an edit or a
+    /// change of the force law has moved the system on since the last call.
+    fn diagnostics(&mut self) -> Diagnostics {
+        let key = (self.sim.steps, self.sim.system.generation(), self.sim.system.g, self.sim.system.softening);
+        match self.last_diag {
+            Some((k, d)) if k == key => d,
+            _ => {
+                let d = self.sim.diagnostics();
+                self.last_diag = Some((key, d));
+                d
+            }
+        }
+    }
+
     fn trail_interval(&self) -> f64 {
         (self.trail_span * self.units.time / self.trail_len as f64).max(f64::MIN_POSITIVE)
     }
@@ -545,7 +567,7 @@ impl App {
         }
         self.lagging = steps >= self.max_steps_per_frame;
         self.steps_last_frame = steps;
-        let d = self.sim.diagnostics();
+        let d = self.diagnostics();
         let e = self.sim.conservation.record(&d) as f32;
         self.energy_history.push_back(e);
         while self.energy_history.len() > 600 {
@@ -1571,7 +1593,7 @@ impl App {
     }
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
-        let d = self.sim.diagnostics();
+        let d = self.diagnostics();
         let e = self.sim.conservation.energy_error(&d);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("t = {}", self.fmt_time(d.time))).strong());
