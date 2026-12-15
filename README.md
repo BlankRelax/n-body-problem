@@ -170,9 +170,9 @@ set by the step size instead of growing — whereas ordinary Runge–Kutta
 (included so you can see the difference) slowly drifts. Close encounters
 can use adaptive steps tied to the shortest local orbital time. Whichever
 stepping is in use, while collisions are switched on a step is shortened
-whenever two bodies could close the gap between them within it, so a fast
-impactor cannot slip through its target between one overlap check and the
-next.
+whenever two bodies could close the gap between them within it, so a
+fast impactor cannot slip through its target between one overlap check
+and the next.
 
 ---
 
