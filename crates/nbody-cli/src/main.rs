@@ -10,11 +10,12 @@ use nbody_core::integrator::IntegratorKind;
 use nbody_core::material::Material;
 use nbody_core::orbit;
 use nbody_core::presets;
-use nbody_core::projectile::Outcome;
-use nbody_core::scenario::Scenario;
+use nbody_core::projectile::{Outcome, OutcomeClass, SweepResult};
+use nbody_core::scenario::{Scenario, UnitSpec};
 use nbody_core::simulation::{Simulation, TimestepPolicy};
 use repl::Shell;
 use report::{sig, Units};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -61,6 +62,7 @@ enum Command {
     },
     /// Fire a projectile at the system and classify the outcome (captured / ejected / merged).
     Projectile {
+        /// Scenario file (.toml) or preset name.
         scenario: String,
         /// Excess speed at infinity (length/time units).
         #[arg(long)]
@@ -89,19 +91,22 @@ enum Command {
         /// Start distance from the barycentre (length units).
         #[arg(long)]
         distance: Option<f64>,
-        /// Give up after this much simulated time (time units).
+        /// Give up after this much simulated time (time units; default: the scenario projectile's max_time, else 100).
         #[arg(long)]
         max_time: Option<f64>,
+        /// Name of the projectile body (default: the scenario projectile's, else "projectile"; a name in use gets a number).
         #[arg(long)]
         name: Option<String>,
         /// Write a trajectory CSV.
         #[arg(long, short)]
         output: Option<PathBuf>,
+        /// Number of samples written to the CSV / progress lines.
         #[arg(long, default_value_t = 400)]
         samples: usize,
     },
     /// Map outcomes over a grid of impact parameters and excess speeds.
     Sweep {
+        /// Scenario file (.toml) or preset name.
         scenario: String,
         /// Impact parameters as lo:hi:n (length units).
         #[arg(long)]
@@ -112,20 +117,25 @@ enum Command {
         /// Geometric spacing for b.
         #[arg(long)]
         log_b: bool,
+        /// Give up on each experiment after this much simulated time (time units; default: the scenario projectile's max_time, else 100).
         #[arg(long)]
         max_time: Option<f64>,
+        /// Projectile mass (mass units); replaces the scenario's projectile (with --radius, a body of exactly that mass and radius).
         #[arg(long)]
         mass: Option<f64>,
+        /// Projectile radius (length units).
         #[arg(long)]
         radius: Option<f64>,
+        /// Material name (see `nbody materials`); alone, it re-makes the scenario's projectile in that material at its mass.
         #[arg(long)]
         material: Option<String>,
-        /// Write the grid as JSON.
+        /// Write the grid as JSON: `units`, then `impact_parameters` and `v_infinities` in those units (the console's), `grid[iv][ib]`, and each row's `cross_section_fractions` (captured, ejected, merged, undetermined).
         #[arg(long)]
         json: Option<PathBuf>,
     },
-    /// List presets, or print / save one as a scenario file.
+    /// List presets by theme, or print / save one as a scenario file.
     Preset {
+        /// Preset name (see the list printed without one).
         name: Option<String>,
         /// Write the preset to this file instead of printing it (needs a name).
         #[arg(long, short, requires = "name")]
@@ -134,9 +144,15 @@ enum Command {
     /// List the built-in materials.
     Materials,
     /// Describe a scenario: bodies, orbital elements, Hill and Roche limits.
-    Info { scenario: String },
+    Info {
+        /// Scenario file (.toml) or preset name.
+        scenario: String,
+    },
     /// Interactive shell (add/edit bodies, step, launch projectiles).
-    Repl { scenario: Option<String> },
+    Repl {
+        /// Scenario file (.toml) or preset name (default: an empty system in au, solar masses and years).
+        scenario: Option<String>,
+    },
 }
 
 fn main() {
@@ -331,7 +347,9 @@ fn cmd_projectile(
 ) -> Result<()> {
     let mut shell = open(scenario)?;
     let u = shell.units.clone();
-    let spec = shell.projectile_from_args(&kv)?;
+    // The shell's messages speak its own syntax (`mass=<m>`); name the flags.
+    let spec =
+        shell.projectile_from_args(&kv).context("on the command line the projectile is given with --v-inf, --b and --mass or --radius")?;
     let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
 
     println!("== {} ==", shell.name);
@@ -421,7 +439,7 @@ fn cmd_sweep(
 ) -> Result<()> {
     let shell = open(scenario)?;
     let u = shell.units.clone();
-    let template = shell.projectile_template(&kv)?;
+    let template = shell.projectile_template(&kv).context("on the command line the sweep's projectile is given with --mass or --radius")?;
     let bs: Vec<f64> = repl::parse_range(b, log_b)?.into_iter().map(|x| x * u.sys.length).collect();
     let vs: Vec<f64> = repl::parse_range(v_inf, false)?.into_iter().map(|x| x * u.sys.velocity()).collect();
     let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
@@ -429,18 +447,62 @@ fn cmd_sweep(
     let result = shell.run_sweep(&template, &bs, &vs, max_time);
     print!("{}", shell.sweep_report(&result));
     if let Some(path) = json {
-        std::fs::write(&path, serde_json::to_string_pretty(&result)?)?;
+        std::fs::write(&path, serde_json::to_string_pretty(&SweepJson::new(&result, &u))?)?;
         println!("wrote {}", path.display());
     }
     Ok(())
 }
 
+/// What `nbody sweep --json` writes. The sweep itself works in SI; the
+/// file carries the axes in the scenario's units, as the console table
+/// prints them, and says which units those are.
+#[derive(Serialize)]
+struct SweepJson<'a> {
+    units: &'a UnitSpec,
+    /// The columns, in `units.length`.
+    impact_parameters: Vec<f64>,
+    /// The rows, in `units.length` per `units.time`.
+    v_infinities: Vec<f64>,
+    /// `grid[iv][ib]`.
+    grid: &'a [Vec<OutcomeClass>],
+    /// Per row, the share of the swept cross-section (the annulus from the
+    /// smallest to the largest `b`, weighted by `2πb db`) that ends
+    /// captured, ejected, merged and undetermined.
+    cross_section_fractions: Vec<[f64; 4]>,
+}
+
+impl<'a> SweepJson<'a> {
+    fn new(result: &'a SweepResult, u: &'a Units) -> SweepJson<'a> {
+        SweepJson {
+            units: &u.spec,
+            impact_parameters: result.impact_parameters.iter().map(|b| b / u.sys.length).collect(),
+            v_infinities: result.v_infinities.iter().map(|v| v / u.sys.velocity()).collect(),
+            grid: &result.grid,
+            cross_section_fractions: result.cross_section_fractions(),
+        }
+    }
+}
+
+/// The presets by theme, as `nbody preset` lists them (and as the README
+/// and the GUI's menu group them).
+fn preset_listing() -> String {
+    let mut out = String::new();
+    for (group, members) in presets::groups() {
+        out.push_str(group);
+        out.push('\n');
+        for m in members.iter() {
+            if let Some((n, d)) = presets::names().iter().find(|(n, _)| n == m) {
+                out.push_str(&format!("  {n:<20} {d}\n"));
+            }
+        }
+    }
+    out
+}
+
 fn cmd_preset(name: Option<String>, output: Option<PathBuf>) -> Result<()> {
     match name {
         None => {
-            for (n, d) in presets::names() {
-                println!("{n:<20} {d}");
-            }
+            print!("{}", preset_listing());
             Ok(())
         }
         Some(n) => {
@@ -470,7 +532,15 @@ fn cmd_info(scenario: &str) -> Result<()> {
     print!("{}", report::elements_table(&shell.sim.system, None, &u));
     if let Some(primary) = shell.sim.system.most_massive().cloned() {
         println!("Stability scales relative to {}:", primary.name);
-        println!("{:<14} {:>16} {:>16} {:>16}  {}", "name", format!("Hill r [{}]", u.spec.length), "Roche rigid", "Roche fluid", "note");
+        let l = &u.spec.length;
+        println!(
+            "{:<14} {:>16} {:>18} {:>18}  {}",
+            "name",
+            format!("Hill r [{l}]"),
+            format!("Roche rigid [{l}]"),
+            format!("Roche fluid [{l}]"),
+            "note"
+        );
         for b in shell.sim.system.bodies() {
             if b.id() == primary.id() {
                 continue;
@@ -491,7 +561,7 @@ fn cmd_info(scenario: &str) -> Result<()> {
                 ""
             };
             println!(
-                "{:<14} {:>16} {:>16} {:>16}  {}",
+                "{:<14} {:>16} {:>18} {:>18}  {}",
                 b.name,
                 sig(hill / u.sys.length),
                 sig(rr / u.sys.length),
@@ -538,5 +608,44 @@ mod tests {
         assert!(Cli::try_parse_from(["nbody", "preset", "-o", "out.toml"]).is_err());
         assert!(Cli::try_parse_from(["nbody", "preset", "solar-system", "-o", "out.toml"]).is_ok());
         assert!(Cli::try_parse_from(["nbody", "preset"]).is_ok());
+    }
+
+    /// `nbody preset` lists the presets under their theme headings, as the
+    /// README says it does, each preset once.
+    #[test]
+    fn preset_listing_is_grouped() {
+        let listing = preset_listing();
+        let lines: Vec<&str> = listing.lines().collect();
+        for (group, members) in presets::groups() {
+            let at = lines.iter().position(|l| l == group).unwrap_or_else(|| panic!("no heading {group}"));
+            for (k, m) in members.iter().enumerate() {
+                assert!(lines[at + 1 + k].starts_with(&format!("  {m} ")), "{m} under {group}: {:?}", lines[at + 1 + k]);
+            }
+        }
+        for (n, _) in presets::names() {
+            assert_eq!(lines.iter().filter(|l| l.split_whitespace().next() == Some(n)).count(), 1, "{n} once");
+        }
+    }
+
+    /// The JSON a sweep writes is in the scenario's units, like the console
+    /// table, and says so; the sweep itself works in SI.
+    #[test]
+    fn sweep_json_is_in_scenario_units() {
+        use nbody_core::units::{AU, YEAR};
+        let u = Units::new(UnitSpec::astronomical()).unwrap();
+        let result = SweepResult {
+            impact_parameters: vec![19.0 * AU, 24.0 * AU],
+            v_infinities: vec![0.5 * AU / YEAR],
+            grid: vec![vec![OutcomeClass::Captured, OutcomeClass::Ejected]],
+        };
+        let json: serde_json::Value = serde_json::from_str(&serde_json::to_string(&SweepJson::new(&result, &u)).unwrap()).unwrap();
+        assert_eq!(json["units"]["length"], "au");
+        assert_eq!(json["units"]["time"], "year");
+        assert!((json["impact_parameters"][1].as_f64().unwrap() - 24.0).abs() < 1e-12);
+        assert!((json["v_infinities"][0].as_f64().unwrap() - 0.5).abs() < 1e-12);
+        assert_eq!(json["grid"][0][1], "ejected");
+        let fr = &json["cross_section_fractions"][0];
+        assert!((fr[0].as_f64().unwrap() + fr[1].as_f64().unwrap() - 1.0).abs() < 1e-12, "captured + ejected: {fr}");
+        assert!(fr[1].as_f64().unwrap() > fr[0].as_f64().unwrap(), "the outer annulus weighs more");
     }
 }

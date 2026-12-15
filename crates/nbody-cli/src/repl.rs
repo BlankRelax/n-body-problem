@@ -23,12 +23,13 @@ a backslash keeps the character after it: show Kepler-16\ A.
   list | ls                         table of bodies
   show <name>                       structure, orbit, Hill and Roche limits of one body
   elements [primary]                osculating elements of every body
-  status                            time, energy drift, integrator settings
+  status | energy                   time, energy drift, integrator settings
+  time                              the simulated time
   collisions                        collision log
 
   add <name> mass=<m> [material=<mat>] [radius=<r>] [core=<mat>] [kind=<k>]
              [pos=x,y,z] [vel=x,y,z] | [orbit=<around>,a[,e[,i[,raan[,argp[,nu]]]]]]
-  remove <name>
+  remove | rm <name>
   set <name> mass=<m> | radius=<r> | material=<mat> | pos=x,y,z | vel=x,y,z | name=<n> | kind=<k>
              (material is applied first, then mass and radius, then the rest, whatever the
              order typed; mass and radius together make a uniform body of exactly those)
@@ -36,7 +37,7 @@ a backslash keeps the character after it: show Kepler-16\ A.
   shell <name> pop                            remove the outer shell
   circular <name> around <other>              circular orbit at the current distance
   orbit <name> around <other> a=<a> [e=] [i=] [raan=] [argp=] [nu=]
-  barycentre                                  move to the centre-of-mass frame
+  barycentre | barycenter                     move to the centre-of-mass frame
 
   step [n]                          advance n steps (default 1)
   run <duration>                    advance by a duration
@@ -56,7 +57,8 @@ a backslash keeps the character after it: show Kepler-16\ A.
   materials | presets
   save <file.toml> | load <file.toml | preset-name>
   units <length> <mass> <time>      change display/input units (e.g. units au solar year)
-  help | quit
+  help | ?
+  quit | exit | q
 "#;
 
 /// Overwrite the current stderr line on a terminal; print a new line otherwise.

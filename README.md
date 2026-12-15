@@ -268,9 +268,9 @@ place.
 name = "Sun, Earth and a comet"
 
 [units]
-length = "au"          # m, km, au, ly, pc, r_sun, r_earth
-mass = "solar"         # kg, sun/solar, earth, jupiter, moon
-time = "year"          # s, min, hour, day, year, myr
+length = "au"          # m, km, au, ly, pc, kpc, r_sun, r_earth, r_jupiter
+mass = "solar"         # kg, g, t, sun/solar, earth, jupiter, moon
+time = "year"          # s, min, hour, day, year, kyr, myr, gyr
 
 [simulation]
 integrator = "yoshida4"     # leapfrog | yoshida4 | pefrl | rk4
@@ -334,12 +334,18 @@ nbody run <scenario|preset> [--duration T] [--dt] [--integrator] [--collisions]
 nbody projectile <scenario|preset> [--v-inf] [--b] [--mass] [--radius] [--material]
                             [--core] [--direction x,y,z] [--offset x,y,z]
                             [--distance] [--max-time] [--output traj.csv]
-nbody sweep <scenario|preset> --b lo:hi:n --v-inf lo:hi:n [--log-b] [--max-time] [--json out.json]
+nbody sweep <scenario|preset> --b lo:hi:n --v-inf lo:hi:n [--log-b] [--max-time]
+                            [--mass] [--radius] [--material] [--json out.json]
 nbody info <scenario|preset>       bodies, osculating elements, Hill radii, Roche limits, suggested dt
-nbody preset [name [-o file]]      list presets or print / write one out
+nbody preset [name [-o file]]      list presets by theme or print / write one out
 nbody materials                    the material table
 nbody repl [scenario|preset]       interactive shell
 ```
+
+Every flag is described by `--help`; quantities are in the scenario's
+units. `sweep --json` writes the grid with `b` and `v∞` in those units, a
+`units` table saying which, and each row's share of the swept
+cross-section that ends captured, ejected, merged and undetermined.
 
 The shell's commands (type `help`):
 
@@ -476,7 +482,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 136 unit tests, among them:
+`cargo test --workspace` runs 141 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -575,7 +581,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the bodies added (a thousandth of a year once the Earth orbits the Sun,
   Mercury's thousandth once it is added) until `dt` or `adaptive` is
   given; a geometric `b` range with a zero bound and `nbody preset -o file`
-  without a name are refused.
+  without a name are refused; `nbody preset` lists the presets under their
+  theme headings, each once, and `sweep --json` writes its axes in the
+  scenario's units with a `units` table saying which.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on

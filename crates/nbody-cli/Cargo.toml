@@ -15,4 +15,5 @@ path = "src/main.rs"
 nbody-core = { path = "../nbody-core", features = ["parallel"] }
 clap.workspace = true
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
