@@ -105,8 +105,12 @@ Two spheres collide when `|r_ij| < R_i + R_j`. Three resolutions exist:
   when grazing, with the grazing boundary `sin θ > R_target / (R_target +
   R_projectile)`. Catastrophic disruption and fragmentation are not modelled.
 
-The conservation tracker books every event's `ΔE` so the reported energy
-error is purely numerical.
+A merger also removes the pair's orbital angular momentum about its centre
+of mass, `μ r_rel × v_rel`, which becomes spin of the remnant; spin is not
+modelled, so that part of `L` leaves the simulation (a bounce changes `L`
+only through the positional correction that separates the spheres). The
+conservation tracker books every event's `ΔE` and `ΔL`, so the reported
+energy and angular-momentum errors are purely numerical.
 
 ## 5. Keplerian machinery (`orbit.rs`)
 

@@ -233,7 +233,7 @@ impl Simulation {
         if self.config.collisions != CollisionMode::None && !collision::detect_overlaps(self.system.bodies()).is_empty() {
             new_events = collision::resolve(&mut self.system, self.config.collisions);
             for e in &new_events {
-                self.conservation.account_collision(e.energy_change);
+                self.conservation.account_collision(e);
             }
         }
         for t in &mut self.trackers {
@@ -465,5 +465,32 @@ mod tests {
         assert!(sim.conservation.collision_energy_change != 0.0);
         // Net of the booked collision change, the integration error is tiny.
         assert!(sim.energy_error().abs() < 1e-6, "numerical error {}", sim.energy_error());
+    }
+
+    /// An off-centre merger turns the pair's orbital angular momentum into
+    /// spin of the remnant, which is not modelled. That change is booked like
+    /// the energy change, so the reported drift stays purely numerical.
+    #[test]
+    fn collision_angular_momentum_is_booked_separately() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::new(-1.0, -0.03, 0.0), Vec3::new(0.5, 0.0, 0.0)).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1.0, Vec3::new(1.0, 0.03, 0.0), Vec3::new(-0.5, 0.0, 0.0)).unwrap());
+        let l0 = s.angular_momentum();
+        assert!(l0.norm() > 0.0);
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Pefrl,
+            timestep: TimestepPolicy::Adaptive { eta: 0.005, dt_min: 1e-9, dt_max: 1e-2 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Merge,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        sim.advance(3.0);
+        assert_eq!(sim.system.len(), 1);
+        // The remnant sits at rest at the centre of mass: all of L0 went into its spin.
+        assert!(sim.system.angular_momentum().norm() < 1e-12 * l0.norm());
+        assert!((sim.collisions[0].angular_momentum_change + l0).norm() < 1e-12 * l0.norm());
+        let d = sim.diagnostics();
+        let drift = sim.conservation.angular_momentum_error(&d);
+        assert!(drift < 1e-12, "angular momentum drift {drift} after the merger");
     }
 }

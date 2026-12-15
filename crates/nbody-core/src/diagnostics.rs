@@ -3,9 +3,12 @@
 //! For an isolated Newtonian system the total energy, linear momentum and
 //! angular momentum are exact invariants, so their drift measures the
 //! integrator's error. Collisions change the energy *physically*
-//! (inelastic mergers dissipate it); the tracker books those changes
-//! separately so the reported error is purely numerical.
+//! (inelastic mergers dissipate it), and a merger turns orbital angular
+//! momentum into spin of the remnant, which is not modelled; the tracker
+//! books those changes separately so the reported errors are purely
+//! numerical.
 
+use crate::collision::CollisionEvent;
 use crate::system::NBodySystem;
 use crate::vector::Vec3;
 use serde::{Deserialize, Serialize};
@@ -52,6 +55,9 @@ pub struct ConservationTracker {
     pub initial: Diagnostics,
     /// Sum of the energy changes caused by collision events since the baseline.
     pub collision_energy_change: f64,
+    /// Sum of the orbital angular-momentum changes caused by collision events
+    /// since the baseline (what mergers turned into unmodelled spin).
+    pub collision_angular_momentum_change: Vec3,
     pub max_energy_error: f64,
     pub max_momentum_error: f64,
     pub max_angular_momentum_error: f64,
@@ -85,6 +91,7 @@ impl ConservationTracker {
         ConservationTracker {
             initial,
             collision_energy_change: 0.0,
+            collision_angular_momentum_change: Vec3::ZERO,
             max_energy_error: 0.0,
             max_momentum_error: 0.0,
             max_angular_momentum_error: 0.0,
@@ -94,8 +101,10 @@ impl ConservationTracker {
         }
     }
 
-    pub fn account_collision(&mut self, energy_change: f64) {
-        self.collision_energy_change += energy_change;
+    /// Book the energy and angular momentum a collision event changed.
+    pub fn account_collision(&mut self, event: &CollisionEvent) {
+        self.collision_energy_change += event.energy_change;
+        self.collision_angular_momentum_change += event.angular_momentum_change;
     }
 
     /// Relative energy error `(E − E₀ − ΔE_collisions) / |E₀|`.
@@ -107,8 +116,9 @@ impl ConservationTracker {
         (now.momentum - self.initial.momentum).norm() / self.momentum_scale
     }
 
+    /// Relative angular-momentum error `|L − L₀ − ΔL_collisions| / L_scale`.
     pub fn angular_momentum_error(&self, now: &Diagnostics) -> f64 {
-        (now.angular_momentum - self.initial.angular_momentum).norm() / self.angular_scale
+        (now.angular_momentum - self.initial.angular_momentum - self.collision_angular_momentum_change).norm() / self.angular_scale
     }
 
     /// Update the running maxima; returns the current relative energy error.

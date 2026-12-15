@@ -426,9 +426,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   deflection angle to 0.2 %; a head-on shot *merges* with exact mass
   conservation.
 * **Collision laws:** merger conserves mass and momentum and changes the
-  energy by exactly `−½μv² + G m₁m₂/d`; bounce conserves momentum with the
-  prescribed restitution; the physical regime map merges slow impacts and
-  bounces fast grazing ones.
+  energy by exactly `−½μv² + G m₁m₂/d` and the orbital angular momentum by
+  `−μ r × v` (booked, like the energy, so an off-centre merger leaves no
+  angular-momentum drift); bounce conserves momentum with the prescribed
+  restitution; the physical regime map merges slow impacts and bounces fast
+  grazing ones.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * The figure-eight choreography returns to its initial state after one

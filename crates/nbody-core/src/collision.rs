@@ -7,6 +7,8 @@
 //!   survivor sits at the centre of mass and the internal structure is the
 //!   differentiated union of both bodies (see
 //!   [`SphericalStructure::merged_with`](crate::structure::SphericalStructure::merged_with)).
+//!   The pair's orbital angular momentum about its centre of mass becomes
+//!   spin of the remnant, which is not modelled.
 //! * **Bounce**: an impulsive normal collision with the geometric-mean
 //!   coefficient of restitution of the two materials, plus a positional
 //!   correction that removes the overlap. Momentum is conserved exactly;
@@ -91,6 +93,13 @@ pub struct CollisionEvent {
     /// what is always dissipated is the kinetic energy of relative motion
     /// `½ μ v_rel²`.
     pub energy_change: f64,
+    /// Change of the system's orbital angular momentum about the origin
+    /// caused by the event, kg m² s⁻¹. A merger removes the pair's relative
+    /// term `μ r_rel × v_rel` (it becomes spin of the remnant, which is not
+    /// modelled); a bounce changes it only through the positional correction
+    /// that separates the spheres.
+    #[serde(default)]
+    pub angular_momentum_change: Vec3,
     pub outcome: CollisionOutcome,
 }
 
@@ -216,8 +225,9 @@ fn bounce(system: &mut NBodySystem, i: usize, j: usize, c: &Contact, restitution
 
 /// Detect and resolve all overlaps according to `mode`. Returns the events.
 ///
-/// Energy bookkeeping is done per event using the full system energy, so
-/// callers can separate physical dissipation from integration error.
+/// Energy and angular-momentum bookkeeping is done per event using the full
+/// system totals, so callers can separate the changes the collision model
+/// makes from integration error.
 pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEvent> {
     let mut events = Vec::new();
     if mode == CollisionMode::None {
@@ -244,6 +254,7 @@ pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEv
             }
             let (a_id, a_name, b_id, b_name) = (a.id(), a.name.clone(), b.id(), b.name.clone());
             let e_before = system.total_energy();
+            let l_before = system.angular_momentum();
             let outcome = if merge_it {
                 let (survivor, removed) = merge(system, i, j);
                 CollisionOutcome::Merged { survivor, removed }
@@ -263,6 +274,7 @@ pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEv
                 escape_speed: c.escape_speed,
                 impact_angle: c.impact_angle,
                 energy_change: e_after - e_before,
+                angular_momentum_change: system.angular_momentum() - l_before,
                 outcome,
             });
             acted = true;
@@ -298,6 +310,7 @@ mod tests {
         let m0 = s.total_mass();
         let (a, b) = (&s.bodies()[0], &s.bodies()[1]);
         let d = a.position.distance(b.position);
+        let (r_rel, v_rel) = (b.position - a.position, b.velocity - a.velocity);
         let mu_red = a.mass() * b.mass() / (a.mass() + b.mass());
         // Lost relative kinetic energy, plus the pair's potential term that
         // becomes internal binding energy of the remnant.
@@ -310,6 +323,10 @@ mod tests {
         assert_eq!(s.bodies()[0].name, "A");
         assert_eq!(s.bodies()[0].structure().layers().len(), 2);
         assert_relative_eq!(ev[0].energy_change, expected_de, max_relative = 1e-9);
+        // The relative orbital angular momentum μ r × v goes into the remnant's (unmodelled) spin.
+        let expected_dl = -(r_rel.cross(v_rel) * mu_red);
+        assert!(expected_dl.norm() > 0.0);
+        assert!((ev[0].angular_momentum_change - expected_dl).norm() < 1e-9 * expected_dl.norm());
     }
 
     #[test]
