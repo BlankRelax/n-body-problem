@@ -71,8 +71,9 @@ fraction of the shortest local two-body dynamical time `1/ω`. A state-
 dependent step breaks exact symplecticity (the map is no longer the flow of a
 fixed modified Hamiltonian), but for the few-body close encounters of
 projectile mode it is far better than a fixed step that is either wasteful
-far away or unresolved at periapsis. The tests confirm the energy error of
-such runs stays at the 1e-8 level over a 120-year rogue-planet encounter.
+far away or unresolved at periapsis. Measured on the `projectile-capture`
+preset (release build), the maximum |ΔE/E| over its 120-year run, capture
+included, is 2e-13 (README §4).
 
 The dynamical time is a pair quantity, `1/t² = G (m_i + m_j) / (r_ij² +
 ε²)^{3/2}`, and the direct force kernel has `(r_ij² + ε²)^{-3/2}` in hand for

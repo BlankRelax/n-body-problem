@@ -143,11 +143,11 @@ impl UnitSystem {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum UnitError {
-    #[error("unknown length unit '{0}' (try m, km, au, ly, pc, r_sun, r_earth)")]
+    #[error("unknown length unit '{0}' (try m, km, au, ly, pc, kpc, r_sun, r_earth, r_jupiter)")]
     UnknownLength(String),
-    #[error("unknown mass unit '{0}' (try kg, sun, earth, jupiter, moon)")]
+    #[error("unknown mass unit '{0}' (try kg, g, t, sun, earth, jupiter, moon)")]
     UnknownMass(String),
-    #[error("unknown time unit '{0}' (try s, min, hour, day, year)")]
+    #[error("unknown time unit '{0}' (try s, min, hour, day, year, kyr, myr, gyr)")]
     UnknownTime(String),
 }
 

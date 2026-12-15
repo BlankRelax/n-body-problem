@@ -16,7 +16,10 @@
 //! distance, so the projectile begins exactly on the trajectory it would
 //! have followed from infinity instead of being launched with an ad-hoc
 //! velocity. The start distance defaults to ten times the system's extent,
-//! where the system's field is a monopole to better than a percent.
+//! where the system's field is a monopole to better than a percent, but
+//! never less than a hundred times the largest body's radius or three times
+//! the predicted periapsis and the impact parameter
+//! ([`default_start_distance`]).
 //!
 //! # Classifying the outcome
 //!

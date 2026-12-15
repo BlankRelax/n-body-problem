@@ -11,7 +11,7 @@ It ships as three crates:
 | crate | what it is |
 |-------|------------|
 | `nbody-core` | the physics library (no UI dependencies) |
-| `nbody` | a command-line driver with an interactive shell |
+| `nbody-cli` | the `nbody` command-line driver with an interactive shell |
 | `nbody-gui` | an interactive window (`nbody-desktop`) and, compiled to WebAssembly, the same app in a web page |
 
 Everything is Newtonian point-mass gravity with finite-size spheres for
@@ -159,17 +159,20 @@ The energy lost in each event, and the orbital angular momentum a merger
 turns into the remnant's spin (which is not modelled), are booked
 separately, so the reported drifts are purely numerical. A pair that settles
 into resting contact in bounce mode bounces again every step; the log folds
-those repeats into one entry with a count.
+those repeats into one entry with a count, and the CLI's reports give the
+total number of events beside the energy they changed and, for a folded
+entry, the time of its last repeat.
 
 **Integration.** Orbits are advanced with *symplectic* integrators (leapfrog,
-Yoshida's 4th-order scheme and the optimised PEFRL scheme), which conserve
-energy to round-off over millions of orbits instead of slowly spiralling
-in like ordinary Runge–Kutta (which is included so you can see the
-difference). Close encounters can use adaptive steps tied to the shortest
-local orbital time. Whichever stepping is in use, while collisions are
-switched on a step is shortened whenever two bodies could close the gap
-between them within it, so a fast impactor cannot slip through its target
-between one overlap check and the next.
+Yoshida's 4th-order scheme and the optimised PEFRL scheme), which keep the
+energy error bounded over millions of orbits — it oscillates at a level
+set by the step size instead of growing — whereas ordinary Runge–Kutta
+(included so you can see the difference) slowly drifts. Close encounters
+can use adaptive steps tied to the shortest local orbital time. Whichever
+stepping is in use, while collisions are switched on a step is shortened
+whenever two bodies could close the gap between them within it, so a fast
+impactor cannot slip through its target between one overlap check and the
+next.
 
 ---
 
@@ -180,8 +183,9 @@ infinity `v∞` and its *impact parameter* `b`, the sideways offset of the
 straight line it would follow if gravity were switched off. Relative to the
 system's centre of mass the incoming path is a hyperbola, and the simulator
 starts the projectile *exactly on that hyperbola* at a chosen distance
-(default: ten times the size of the system) rather than guessing a launch
-velocity. The two-body prediction for the closest approach
+(default: at least ten times the system's extent, and always well outside
+the predicted periapsis and the impact parameter) rather than guessing a
+launch velocity. The two-body prediction for the closest approach
 `q = sqrt(a² + b²) − a` with `a = GM/v∞²` and the Rutherford deflection
 angle `2 atan(GM/(b v∞²))` are printed for comparison.
 
@@ -193,7 +197,7 @@ and reports
 
 | verdict | meaning |
 |---------|---------|
-| **captured** | bound (ε < 0) after passing periapsis and clearing every planet's Hill sphere; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
+| **captured** | bound (ε < 0) after passing periapsis and clearing three Hill radii of every planet; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
 | **ejected** | unbound and receding past its start distance; the outgoing `v∞` and deflection are printed |
 | **merged** | absorbed by a body (the collision log says which, at what speed and angle) |
 | plus | any original body that the visit left unbound, and the closest surface-to-surface miss |
@@ -247,7 +251,7 @@ Measured on the presets (release build, defaults):
 | Solar System, 9 bodies | Yoshida 4 | 0.0005 yr | 12 yr | 2e-11 |
 | figure-eight, G = 1 | PEFRL | 0.002 | 3 periods | 1.5e-12 |
 | Pythagorean problem (close encounters) | PEFRL, adaptive | ≤ 0.01 | t = 70 | 1e-8 |
-| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 60 yr | 3e-13 |
+| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 120 yr | 2e-13 |
 | Plummer cluster, 200 stars | leapfrog + Barnes–Hut θ = 0.5 | 0.002 Myr | 1 Myr | 1.3e-4 |
 
 Details and references are in [docs/physics.md](docs/physics.md).
@@ -262,7 +266,9 @@ explicitly or by Keplerian elements relative to a body listed above them.
 Every key is optional, and a key the code does not know is an error that
 names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
 ... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
-place.
+place. The unit names in the comments below each have longer spellings too
+(`kilometre`, `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`,
+`hours`, `years`, ...); `units.rs` lists them all.
 
 ```toml
 name = "Sun, Earth and a comet"
@@ -279,6 +285,7 @@ collisions = "physical"     # none | merge | bounce | physical
 force = "direct"            # direct | barnes_hut (with theta = 0.5)
 softening = 0.0
 duration = 10.0
+barycentric = true          # shift to the centre-of-mass frame once built
 # g = 1.0                   # override G in these units (textbook problems)
 
 [[bodies]]
@@ -313,6 +320,12 @@ v_infinity = 3.0            # au/year
 impact_parameter = 0.3      # au
 direction = [1, 0, 0]       # velocity direction at infinity
 max_time = 30.0
+
+[view]                      # hints for the GUI; the physics ignores them
+lagrange_points = ["Sun", "Earth"]   # draw L1-L5 of this pair
+corotating = false          # start in the frame turning with the pair
+trail_span = 1.0            # simulated time the trails cover (time units)
+tilt = 0.0                  # initial tilt out of the x-y plane, degrees
 ```
 
 `nbody preset <name> -o file.toml` writes any preset out as a starting point;
@@ -370,8 +383,10 @@ save my_system.toml
 
 `nbody-desktop` (or the web build at `/n-body`) opens with the Solar System loaded.
 
-* **Top bar:** choose a preset (grouped by theme; it loads on selection) or
-  open/save a scenario file; run / pause / step / reset; simulation speed
+* **Top bar:** choose a preset (grouped by theme; it loads on selection) or,
+  on the desktop, open/save a scenario file (the web build has no file
+  access: write a preset out with `nbody preset <name> -o` and edit it for
+  the desktop app); run / pause / step / reset; simulation speed
   (log slider: how much simulated time each frame buys; steps are always
   whole ones, the odd fraction carried into the next frame, so a fixed-step
   run in the GUI is the same sequence of steps as `nbody run` with that dt);
