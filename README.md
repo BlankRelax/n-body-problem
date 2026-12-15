@@ -167,7 +167,7 @@ and reports
 
 | verdict | meaning |
 |---------|---------|
-| **captured** | bound (ε < 0) after clearing every planet's Hill sphere; the osculating orbit is printed |
+| **captured** | bound (ε < 0) after passing periapsis and clearing every planet's Hill sphere; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
 | **ejected** | unbound and receding past its start distance; the outgoing `v∞` and deflection are printed |
 | **merged** | absorbed by a body (the collision log says which, at what speed and angle) |
 | plus | any original body that the visit left unbound, and the closest surface-to-surface miss |
@@ -414,7 +414,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 94 unit tests, among them:
+`cargo test --workspace` runs 95 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -441,6 +441,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   restitution; the physical regime map merges slow impacts, merges fast
   non-grazing ones and bounces fast grazing ones, flipping exactly at
   `sin θ = R_t / (R_t + R_p)`.
+* **Giant impact:** Theia's grazing hit just above the escape speed bounces,
+  falls back and merges, leaving one Earth-mass body with an iron core under
+  a rock mantle; the tracker follows the fall-back instead of calling the
+  bounce a capture.
 * Changing the force method or θ through `set_config` or `set_force`
   recomputes the cached accelerations under the new method, for every
   integrator.

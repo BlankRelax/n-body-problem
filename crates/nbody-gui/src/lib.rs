@@ -1427,6 +1427,7 @@ impl App {
                         Phase::Receding => "receding, unbound",
                         Phase::Interacting => "falling back in",
                         Phase::Encounter => "close encounter",
+                        Phase::Rebounding => "falling back after a bounce",
                     },
                     Color32::LIGHT_GRAY,
                 ),

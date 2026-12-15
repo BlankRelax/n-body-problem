@@ -1425,17 +1425,41 @@ mod tests {
         assert_eq!(s.len(), 2 + 148 + 93);
     }
 
+    /// Theia's grazing hit just above the escape speed is a hit-and-run
+    /// bounce that leaves the pair bound. The tracker must not call that a
+    /// capture (the rebound's periapsis lies inside the proto-Earth) but
+    /// follow the fall-back to the second contact, which merges the two into
+    /// one differentiated body.
     #[test]
-    fn giant_impact_collides() {
+    fn giant_impact_bounces_then_merges() {
         let built = giant_impact().build().unwrap();
         let spec = built.projectile.clone().unwrap();
         let max_t = built.projectile_max_time.unwrap();
         let mut sim = built.into_simulation();
         sim.inject_projectile(&spec).unwrap();
-        sim.run_projectile(max_t);
-        assert!(!sim.collisions.is_empty(), "Theia missed");
-        let e = &sim.collisions[0];
-        assert!((e.impact_angle.to_degrees() - 45.0).abs() < 5.0, "impact angle {}", e.impact_angle.to_degrees());
+        let outcome = sim.run_projectile(max_t);
+        assert!(matches!(outcome, crate::projectile::Outcome::Merged { .. }), "{outcome:?}");
+        assert_eq!(sim.collisions.len(), 2, "{:?}", sim.collisions);
+        let (first, second) = (&sim.collisions[0], &sim.collisions[1]);
+        assert!(matches!(first.outcome, crate::collision::CollisionOutcome::Bounced { .. }), "{first:?}");
+        assert!((first.impact_angle.to_degrees() - 45.0).abs() < 5.0, "impact angle {}", first.impact_angle.to_degrees());
+        assert!(first.impact_speed > first.escape_speed);
+        assert!(matches!(second.outcome, crate::collision::CollisionOutcome::Merged { .. }), "{second:?}");
+        assert!(second.impact_speed < second.escape_speed, "{second:?}");
+        // The fall-back takes hours: the second contact is not the same step
+        // finding the bounced pair still touching.
+        assert!(second.time > first.time + 3600.0, "bounce at {} s, merger at {} s", first.time, second.time);
+        let tracker = sim.trackers.last().unwrap();
+        assert_eq!(tracker.bounces, 1);
+        assert_eq!(tracker.bounced_off(), Some("Proto-Earth"));
+        // One body of an Earth mass, iron core under a rock mantle.
+        assert_eq!(sim.system.len(), 1);
+        let remnant = &sim.system.bodies()[0];
+        assert!((remnant.mass() - crate::units::M_EARTH).abs() < 1e-9 * crate::units::M_EARTH);
+        let layers = remnant.structure().layers();
+        assert_eq!(layers.len(), 2, "{layers:?}");
+        assert_eq!(layers[0].material, crate::material::Material::Iron);
+        assert_eq!(layers[1].material, crate::material::Material::Rock);
     }
 
     fn capture_outcome(lag: f64) -> crate::projectile::OutcomeClass {

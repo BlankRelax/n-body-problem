@@ -39,8 +39,13 @@
 //!
 //! * **Ejected** once ε > 0, the projectile is receding and has gone back
 //!   past its start distance (with the outgoing `v_∞` and deflection angle);
-//! * **Captured** once ε < 0 and the projectile has turned around at an
-//!   apoapsis, i.e. it has started a second orbit;
+//! * **Captured** once ε < 0, it is past periapsis and clear of three Hill
+//!   radii of every secondary: energy is exchanged only in encounters, so
+//!   it will come back. A hit-and-run bounce is not a capture: it leaves
+//!   the projectile bound to the body it struck on an orbit whose periapsis
+//!   lies inside that body, so the verdict is withheld (phase *rebounding*)
+//!   and the fall-back is followed to the re-impact, which normally merges
+//!   the pair, or to an escape when the rebound was unbound;
 //! * **Merged** when a collision absorbed it into another body;
 //! * which original members, if any, were themselves unbound by the visit.
 
@@ -327,6 +332,8 @@ pub enum Phase {
     Interacting,
     /// Within a few Hill radii of a secondary body; verdicts are suspended.
     Encounter,
+    /// Bounced off a body and still on an orbit that falls back onto it.
+    Rebounding,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -362,6 +369,7 @@ impl Outcome {
                     Phase::Receding => "receding",
                     Phase::Interacting => "interacting",
                     Phase::Encounter => "close encounter",
+                    Phase::Rebounding => "falling back after a bounce",
                 }
             ),
             Outcome::Captured { orbits, elements } => format!(
@@ -441,6 +449,12 @@ pub struct ProjectileTracker {
     /// system ([`inject_at`]) rather than arriving from infinity.
     #[serde(default)]
     pub launched: bool,
+    /// Bounces (hit-and-run contacts) the projectile has survived.
+    #[serde(default)]
+    pub bounces: u32,
+    /// The body the projectile last bounced off, by id and name.
+    #[serde(default)]
+    rebound_from: Option<(BodyId, String)>,
     initially_bound: Vec<(BodyId, bool)>,
     last_radial_sign: i8,
 }
@@ -515,6 +529,8 @@ impl ProjectileTracker {
             displaced: Vec::new(),
             encounter_with: None,
             launched: false,
+            bounces: 0,
+            rebound_from: None,
             initially_bound,
             last_radial_sign: 0,
         }
@@ -527,16 +543,23 @@ impl ProjectileTracker {
             return &self.outcome;
         }
         for e in events {
-            if let CollisionOutcome::Merged { survivor, removed } = &e.outcome {
-                if *removed == self.id {
-                    let into = if e.a == *survivor { e.a_name.clone() } else { e.b_name.clone() };
-                    self.outcome = Outcome::Merged { into, time: e.time };
-                    return &self.outcome;
+            match &e.outcome {
+                CollisionOutcome::Merged { survivor, removed } => {
+                    if *removed == self.id {
+                        let into = if e.a == *survivor { e.a_name.clone() } else { e.b_name.clone() };
+                        self.outcome = Outcome::Merged { into, time: e.time };
+                        return &self.outcome;
+                    }
+                    if *survivor == self.id {
+                        let other = if e.a == *removed { e.a_name.clone() } else { e.b_name.clone() };
+                        self.absorbed.push(other);
+                    }
                 }
-                if *survivor == self.id {
-                    let other = if e.a == *removed { e.a_name.clone() } else { e.b_name.clone() };
-                    self.absorbed.push(other);
+                CollisionOutcome::Bounced { .. } if e.a == self.id || e.b == self.id => {
+                    self.bounces += 1;
+                    self.rebound_from = Some(if e.a == self.id { (e.b, e.b_name.clone()) } else { (e.a, e.a_name.clone()) });
                 }
+                CollisionOutcome::Bounced { .. } => {}
             }
         }
         let Some(idx) = system.index_of(self.id) else {
@@ -633,15 +656,23 @@ impl ProjectileTracker {
 
         // Energy is exchanged only during encounters, so once the projectile
         // is past periapsis, clear of every secondary, and has ε < 0, it is
-        // bound: it will come back. Ejection is declared conservatively, once
-        // it has receded beyond its start distance with ε > 0.
+        // bound: it will come back. The exception is a bounce, which turns
+        // the radial motion outward like a periapsis passage but leaves the
+        // projectile on an orbit that re-impacts the body it struck; that
+        // fall-back is followed rather than called a capture. Ejection is
+        // declared conservatively, once it has receded beyond its start
+        // distance with ε > 0.
         self.outcome = if eps > 0.0 && radial > 0.0 && dist >= self.start_distance && self.periapsis_passages >= 1 {
             let v_out = (2.0 * eps).sqrt();
             let cos = v.normalized().dot(self.incoming_direction).clamp(-1.0, 1.0);
             Outcome::Ejected { v_infinity_out: v_out, deflection: cos.acos(), specific_energy_change: eps - self.initial_specific_energy }
         } else if eps < 0.0 && self.periapsis_passages >= 1 {
-            let mu = system.g * (m_rest + me.mass());
-            Outcome::Captured { orbits: self.apoapsis_passages, elements: orbit::elements_from_state(mu, r, v) }
+            if self.falls_back_onto_rebound_partner(system, idx) {
+                Outcome::InFlight { phase: Phase::Rebounding }
+            } else {
+                let mu = system.g * (m_rest + me.mass());
+                Outcome::Captured { orbits: self.apoapsis_passages, elements: orbit::elements_from_state(mu, r, v) }
+            }
         } else {
             let phase = if self.periapsis_passages == 0 {
                 Phase::Approaching
@@ -653,6 +684,27 @@ impl ProjectileTracker {
             Outcome::InFlight { phase }
         };
         &self.outcome
+    }
+
+    /// After a bounce the projectile is bound to the body it struck on an
+    /// orbit whose periapsis lies inside that body (it left the surface with
+    /// an outward radial velocity, so the contact point is not the
+    /// periapsis), and unless the rest of the system lifts that periapsis
+    /// it falls back and hits again. `true` while that is still the case,
+    /// judged from the osculating two-body orbit about that body.
+    fn falls_back_onto_rebound_partner(&self, system: &NBodySystem, idx: usize) -> bool {
+        let Some(other) = self.rebound_from.as_ref().and_then(|(id, _)| system.get(*id)) else {
+            return false;
+        };
+        let me = &system.bodies()[idx];
+        let mu = system.g * (me.mass() + other.mass());
+        let el = orbit::elements_from_state(mu, me.position - other.position, me.velocity - other.velocity);
+        el.is_bound() && el.periapsis < me.radius() + other.radius()
+    }
+
+    /// The body the projectile last bounced off, if it has bounced at all.
+    pub fn bounced_off(&self) -> Option<&str> {
+        self.rebound_from.as_ref().map(|(_, name)| name.as_str())
     }
 
     /// Osculating elements of the projectile about the rest of the system.
@@ -671,6 +723,9 @@ impl ProjectileTracker {
         ));
         if let Some((name, gap)) = &self.closest_body {
             s.push_str(&format!("\n  closest surface gap: {gap:.4e} m to {name}"));
+        }
+        if let Some(name) = self.bounced_off() {
+            s.push_str(&format!("\n  bounced off {name} ({} time{})", self.bounces, if self.bounces == 1 { "" } else { "s" }));
         }
         s.push_str(&format!("\n  specific energy now {:+.4e} J/kg (started {:+.4e})", self.specific_energy, self.initial_specific_energy));
         if !self.absorbed.is_empty() {

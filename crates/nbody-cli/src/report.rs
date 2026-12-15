@@ -304,6 +304,7 @@ pub fn outcome_label(o: &Outcome, u: &Units) -> String {
                 Phase::Receding => "receding, unbound",
                 Phase::Interacting => "falling back in, unbound",
                 Phase::Encounter => "close encounter, verdict suspended",
+                Phase::Rebounding => "falling back after a bounce",
             }
         ),
         Outcome::Captured { orbits, elements } => format!(
@@ -337,6 +338,9 @@ pub fn tracker_summary(t: &ProjectileTracker, u: &Units) -> String {
     );
     if let Some((name, gap)) = &t.closest_body {
         let _ = write!(s, "\n  closest surface-to-surface gap: {} to {name}", u.len(*gap));
+    }
+    if let Some(name) = t.bounced_off() {
+        let _ = write!(s, "\n  bounced off {name} ({} time{})", t.bounces, if t.bounces == 1 { "" } else { "s" });
     }
     if let Some(name) = &t.encounter_with {
         let _ = write!(s, "\n  currently inside the Hill sphere of {name}");

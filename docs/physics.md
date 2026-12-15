@@ -135,7 +135,13 @@ Two spheres collide when `|r_ij| < R_i + R_j`. Three resolutions exist:
   impulse removes the fraction `1 − e²` of the kinetic energy of relative
   motion along the normal; the separation, from the overlapped `d` out to
   `D = R_i + R_j`, adds the potential energy `G m_i m_j (1/d − 1/D)`, small
-  when the step resolves the approach. Both are in the event's `ΔE`.
+  when the step resolves the approach. Both are in the event's `ΔE`. The
+  separation leaves the surfaces a part in 10¹² of `D` clear of each other
+  rather than exactly touching: found overlapping again by rounding in the
+  same pass, a bounced pair (now slower than escape) would be merged on the
+  spot in Physical mode, and whether a hit-and-run falls back for hours or
+  merges at once must not depend on an ulp
+  (`a_bounce_leaves_the_pair_clear_of_each_other`).
 * **Physical** (default) follows the regime map of Leinhardt & Stewart (2012):
   impacts slower than the mutual escape speed `sqrt(2G(m_i+m_j)/(R_i+R_j))`
   always merge; faster impacts merge when non-grazing and hit-and-run (bounce)
@@ -245,6 +251,17 @@ a thousand of one; it matters for a stellar interloper. The tracker therefore
   its barycentric radial motion is meaningless);
 * declares **Captured** once it is past periapsis, clear of every secondary
   and `ε < 0`: energy changes only in encounters, so it will come back;
+* withholds that verdict after a hit-and-run bounce. The bounce turns the
+  radial motion outward like a periapsis passage, but the projectile is
+  then bound to the body it struck on an orbit whose periapsis lies inside
+  that body (it left the surface with an outward radial velocity), so it
+  falls back and hits again. While the osculating two-body periapsis about
+  that body is below the contact separation the outcome stays *in flight
+  (rebounding)* and the run continues to the second contact, which, at a
+  speed below the escape speed since the pair is bound, merges them in
+  Physical mode; a rebound fast enough to be unbound ends as an escape
+  instead. The giant-impact preset does exactly this
+  (`giant_impact_bounces_then_merges`);
 * declares **Ejected** once `ε > 0`, it is receding and it has passed its
   start distance, reporting the outgoing `v∞` and the deflection angle;
 * reports **Merged** from the collision log;
