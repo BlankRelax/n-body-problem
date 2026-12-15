@@ -115,13 +115,14 @@ Neither this clamp nor the end-of-step overlap test visits every pair.
 Both are sort-and-sweep passes along `x` over the integrator's state arrays
 (`collision::PairScanner`): the body order sorted by `x` is kept from step
 to step, so re-sorting it is close to linear, and for each body only the
-bodies within reach along `x` are examined, where the reach is the sum of
-the radii for an overlap and, for the clamp, that plus the distance the two
-fastest bodies could close within the step. The sweeps give exactly the
-lists and times of the all-pairs functions `detect_overlaps` and
-`time_to_contact` (tested against them on a dense random cloud), at O(N)
-per step for a well-separated system; a step in which pairs do overlap
-hands the list straight to the resolver instead of scanning again.
+bodies within reach along `x` are examined, where the reach is the body's
+radius plus the largest radius present for an overlap and, for the clamp,
+that plus the distance the two fastest bodies could close within the step.
+The sweeps give exactly the lists and times of the all-pairs functions
+`detect_overlaps` and `time_to_contact` (tested against them on a dense
+random cloud), at O(N) per step for a well-separated system; a step in
+which pairs do overlap hands the list straight to the resolver instead of
+scanning again.
 
 ## 3. Barnes–Hut tree (`force/barnes_hut.rs`)
 

@@ -85,7 +85,7 @@ impl ForceMethod {
 /// What a caller that evaluates the force repeatedly keeps between
 /// evaluations ([`ForceMethod::evaluate`]): the tree's arena and traversal
 /// stack, and whether the direct kernel should gather [`PairStats`] for the
-/// adaptive time-step policy (a few per cent of the kernel's time, so it is
+/// adaptive time-step policy (about a tenth of the kernel's time, so it is
 /// only asked for when a policy will read them).
 #[derive(Debug, Clone, Default)]
 pub struct ForceWorkspace {
