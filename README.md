@@ -129,16 +129,21 @@ with the materials' coefficients of restitution), or decides *physically*
 using the regime map of Leinhardt & Stewart (2012): slower than the mutual
 escape speed they cannot separate again and merge; faster, they merge if the
 hit is head-on and bounce off each other (hit-and-run) if it is grazing. The
-energy lost in each event, and the orbital angular momentum a merger turns
-into the remnant's spin (which is not modelled), are booked separately, so
-the reported drifts are purely numerical.
+overlap is noticed at the end of a step, when the two are already inside each
+other, so the speed and angle that decide the outcome are worked back to the
+moment of contact. The energy lost in each event, and the orbital angular
+momentum a merger turns into the remnant's spin (which is not modelled), are
+booked separately, so the reported drifts are purely numerical.
 
 **Integration.** Orbits are advanced with *symplectic* integrators (leapfrog,
 Yoshida's 4th-order scheme and the optimised PEFRL scheme), which conserve
 energy to round-off over millions of orbits instead of slowly spiralling
 in like ordinary Runge–Kutta (which is included so you can see the
 difference). Close encounters can use adaptive steps tied to the shortest
-local orbital time.
+local orbital time. Whichever stepping is in use, while collisions are
+switched on a step is shortened whenever two bodies could close the gap
+between them within it, so a fast impactor cannot slip through its target
+between one overlap check and the next.
 
 ---
 
@@ -409,7 +414,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 84 unit tests, among them:
+`cargo test --workspace` runs 91 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -433,6 +438,17 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   angular-momentum drift); bounce conserves momentum with the prescribed
   restitution; the physical regime map merges slow impacts and bounces fast
   grazing ones.
+* **No tunnelling:** a pair fired head-on at twenty times its escape speed
+  merges exactly once, whether the step is fixed at ten contact separations
+  or adaptive with η = 1; the impact speed and angle an event reports are
+  those at contact, backed out from the overlapped state found after the
+  step.
+* A scenario file whose custom material has a coefficient of restitution
+  outside [0, 1] is refused when it is built, naming the body and the
+  property.
+* **Projectile energy** is the two-body relative energy: a projectile half
+  as massive as its target starts with ε = ½ v∞² exactly, the energy of the
+  elements the tracker reports.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the

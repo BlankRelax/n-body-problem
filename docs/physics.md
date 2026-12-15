@@ -72,6 +72,31 @@ Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
 reject non-positive steps and `dt_min > dt_max` with an error
 (`TimestepPolicy::validate`).
 
+**Time-to-contact clamp.** Overlaps are only looked for at the end of a
+step, so a pair whose relative displacement per step exceeds its size can
+pass straight through each other between two checks. Neither policy guards
+against this by itself: a fixed step is whatever the scenario says, and
+`η · t_dyn` depends on separation and mass but not on approach speed, so at
+contact the relative displacement per step is `η √2 · v / v_esc` contact
+separations, a whole one already at `v ≈ 70 v_esc` for `η = 0.01`. When
+collisions are enabled, `choose_dt` therefore shortens either policy's step
+to
+
+```
+min over closing pairs (r_ij · v_ij < 0) of max(d_ij − R_i − R_j, (R_i + R_j)/4) / |v_ij|
+```
+
+whenever that is shorter (`collision::time_to_contact`). The gap over the
+full relative speed is a lower bound on the straight-line time to contact,
+so the shortened step ends with the pair at most touching, and the clamp
+bites only in the last step before a contact. The quarter-separation term
+stops a pair resting against each other, or closing slowly, from demanding
+ever smaller steps, and the step is never shortened by more than a factor
+of 1000 (`simulation::CONTACT_STEP_FLOOR`) nor below the clock resolution.
+The test `fast_head_on_pairs_do_not_tunnel_through_each_other` fires a
+pair at twenty times its escape speed with a fixed step of ten contact
+separations and with `η = 1`, and requires exactly one merger either way.
+
 ## 3. Barnes–Hut tree (`force/barnes_hut.rs`)
 
 An octree is rebuilt at every force evaluation. Each node stores its total
@@ -98,12 +123,32 @@ Two spheres collide when `|r_ij| < R_i + R_j`. Three resolutions exist:
   `+G m_i m_j / d`, which becomes internal binding energy of the remnant.
 * **Bounce** applies the impulse `J = −(1 + e) (v_rel·n) / (1/m_i + 1/m_j)`
   along the contact normal `n`, with `e = sqrt(e_i e_j)` the geometric mean of
-  the materials' coefficients of restitution, then separates the spheres.
+  the materials' coefficients of restitution, then separates the spheres. The
+  impulse removes the fraction `1 − e²` of the kinetic energy of relative
+  motion along the normal; the separation, from the overlapped `d` out to
+  `D = R_i + R_j`, adds the potential energy `G m_i m_j (1/d − 1/D)`, small
+  when the step resolves the approach. Both are in the event's `ΔE`.
 * **Physical** (default) follows the regime map of Leinhardt & Stewart (2012):
   impacts slower than the mutual escape speed `sqrt(2G(m_i+m_j)/(R_i+R_j))`
   always merge; faster impacts merge when non-grazing and hit-and-run (bounce)
   when grazing, with the grazing boundary `sin θ > R_target / (R_target +
   R_projectile)`. Catastrophic disruption and fragmentation are not modelled.
+
+Overlaps are found at the end of a step, when the centres are already inside
+`D = R_i + R_j`. The speed and angle that the regime decision uses, and that
+the event reports, are those *at contact*, backed out of the overlapped state
+through the pair's conserved two-body energy and angular momentum
+`h = |r × v|` per unit reduced mass:
+
+```
+v_c² = v² − 2G(m_i + m_j)(1/d − 1/D),   sin θ_c = h / (D v_c)
+```
+
+The present values would bias both towards hit-and-run: the pair has fallen
+deeper into its mutual well since contact, and `h = d v sin θ` is fixed
+while `d v` has grown (by `D/d` for `v ≫ v_esc`, by `sqrt(D/d)` near
+`v_esc`). The time-to-contact clamp of section 2 keeps `d` close to `D` in
+the first place.
 
 A merger also removes the pair's orbital angular momentum about its centre
 of mass, `μ r_rel × v_rel`, which becomes spin of the remnant; spin is not

@@ -85,12 +85,19 @@ pub fn clock_resolution(t: f64) -> f64 {
     4.0 * f64::EPSILON * t.abs()
 }
 
+/// The time-to-contact clamp never shortens the policy's step by more than
+/// this factor, so a step cannot collapse towards zero however fast and
+/// small a closing pair is.
+pub const CONTACT_STEP_FLOOR: f64 = 1e-3;
+
 pub struct Simulation {
     pub system: NBodySystem,
     config: SimulationConfig,
     integrator: Box<dyn Integrator>,
     state: State,
     mass: Vec<f64>,
+    /// Body radii alongside `mass`, for the time-to-contact clamp.
+    radius: Vec<f64>,
     /// System generation, `G` and softening that `state` (and the
     /// accelerations it caches for the next kick) was built under. `g` and
     /// `softening` are public fields, so writing them does not bump the
@@ -128,6 +135,7 @@ impl Simulation {
             config,
             state: State::default(),
             mass: Vec::new(),
+            radius: Vec::new(),
             synced: None,
             steps: 0,
             force_evaluations: 0,
@@ -178,6 +186,8 @@ impl Simulation {
         if self.synced != Some(key) || self.state.len() != self.system.len() {
             let (mut pos, mut vel) = (std::mem::take(&mut self.state.pos), std::mem::take(&mut self.state.vel));
             self.system.fill_state(&mut pos, &mut vel, &mut self.mass);
+            self.radius.clear();
+            self.radius.extend(self.system.bodies().iter().map(|b| b.radius()));
             self.state = State::new(pos, vel);
             self.synced = Some(key);
         }
@@ -191,9 +201,20 @@ impl Simulation {
     /// values around `t`, so that `t + dt == t`: the bodies would move while
     /// the clock stood still, and loops that run "until the clock reaches
     /// t_end" would burn steps without getting any closer.
+    ///
+    /// When collisions are on, either policy's step is then shortened to the
+    /// time-to-contact of the fastest-closing pair
+    /// ([`collision::time_to_contact`]), so that no pair can pass through
+    /// each other between two end-of-step overlap checks. Neither policy
+    /// knows about approach speed on its own: a fixed step is whatever the
+    /// scenario says, and the adaptive step `η · t_dyn` depends on
+    /// separation and mass only, so at `v ≫ v_esc` both can carry a pair
+    /// many contact separations per step. The clamp bites only in the last
+    /// step before a contact and never shortens a step by more than
+    /// [`CONTACT_STEP_FLOOR`].
     pub fn choose_dt(&mut self) -> f64 {
         self.sync_state();
-        match self.config.timestep {
+        let dt = match self.config.timestep {
             TimestepPolicy::Fixed { dt } => dt,
             TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
                 let t = force::min_dynamical_time(&self.state.pos, &self.mass, self.system.g, self.system.softening);
@@ -202,7 +223,15 @@ impl Simulation {
                 let dt = if t.is_finite() { (eta * t).max(dt_min).min(dt_max) } else { dt_max };
                 dt.max(clock_resolution(self.system.time).min(dt_max))
             }
+        };
+        if self.config.collisions == CollisionMode::None {
+            return dt;
         }
+        let contact = collision::time_to_contact(&self.state.pos, &self.state.vel, &self.radius);
+        if contact >= dt {
+            return dt;
+        }
+        contact.max(CONTACT_STEP_FLOOR * dt).max(clock_resolution(self.system.time).min(dt))
     }
 
     /// Advance by one step; returns the step size used.
@@ -338,6 +367,7 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::body::Body;
+    use crate::collision::CollisionOutcome;
     use crate::material::Material;
     use crate::orbit;
     use crate::units::*;
@@ -479,6 +509,39 @@ mod tests {
         let cfg = SimulationConfig { timestep: adaptive(0.01, 2.0, 1.0), collisions: CollisionMode::None, ..Default::default() };
         let mut sim = Simulation::new(s, cfg);
         assert_eq!(sim.choose_dt(), 1.0);
+    }
+
+    /// Overlaps are only looked for at the end of a step, so a pair whose
+    /// relative displacement per step is many times its size can pass
+    /// straight through each other between two checks. The time-to-contact
+    /// clamp in `choose_dt` must catch the contact under either stepping
+    /// policy: here each step would carry the pair ten contact separations
+    /// (fixed), or with η = 1 the dynamical time at a speed of 20 escape
+    /// speeds (adaptive).
+    #[test]
+    fn fast_head_on_pairs_do_not_tunnel_through_each_other() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::new(-2.0, 0.0, 0.0), Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1.0, Vec3::new(2.0, 0.0, 0.0), Vec3::ZERO).unwrap());
+        let big_d = s.bodies()[0].radius() + s.bodies()[1].radius();
+        let v_esc = (2.0 * 2.0 / big_d).sqrt();
+        let v_rel = 20.0 * v_esc;
+        s.bodies_mut()[0].velocity = Vec3::new(0.5 * v_rel, 0.0, 0.0);
+        s.bodies_mut()[1].velocity = Vec3::new(-0.5 * v_rel, 0.0, 0.0);
+        let policies = [TimestepPolicy::fixed(10.0 * big_d / v_rel), TimestepPolicy::Adaptive { eta: 1.0, dt_min: 0.0, dt_max: 1.0 }];
+        for timestep in policies {
+            let cfg = SimulationConfig { integrator: IntegratorKind::Leapfrog, timestep, ..Default::default() };
+            let mut sim = Simulation::new(s.clone(), cfg);
+            // Straight-line contact time is (4 − D)/v_rel; gravity only hastens it.
+            sim.advance(2.0 * 4.0 / v_rel);
+            assert_eq!(sim.collisions.len(), 1, "{timestep:?}: {:?}", sim.collisions);
+            assert!(matches!(sim.collisions[0].outcome, CollisionOutcome::Merged { .. }), "{timestep:?}");
+            assert_eq!(sim.system.len(), 1, "{timestep:?}");
+            assert!(sim.collisions[0].time <= 4.0 / v_rel, "{timestep:?}: merged late, at t = {}", sim.collisions[0].time);
+            // Head-on and far faster than escape: the contact is reported as such.
+            assert!(sim.collisions[0].impact_angle < 1e-6);
+            assert!(sim.collisions[0].impact_speed > 19.0 * sim.collisions[0].escape_speed);
+        }
     }
 
     #[test]

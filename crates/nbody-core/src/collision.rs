@@ -87,7 +87,11 @@ pub struct CollisionEvent {
     pub impact_angle: f64,
     /// Change of the system's mechanical energy `K + U` caused by the event, J.
     ///
-    /// A bounce only removes kinetic energy. A merger also deletes the pair's
+    /// A bounce removes the fraction `1 − e²` of the kinetic energy of the
+    /// relative motion along the normal, then pushes the spheres apart from
+    /// the overlapped separation `d` to touching, `D = R_a + R_b`, which adds
+    /// the potential energy `G m_a m_b (1/d − 1/D)` of that separation (small
+    /// when the step resolves the approach). A merger also deletes the pair's
     /// mutual potential term `−G m_a m_b / d` (it becomes internal binding
     /// energy of the remnant), so its `energy_change` can have either sign;
     /// what is always dissipated is the kinetic energy of relative motion
@@ -131,6 +135,48 @@ impl CollisionEvent {
     }
 }
 
+/// Fraction of the contact separation `R_i + R_j` that a step may carry an
+/// approaching pair past the point of contact: [`time_to_contact`] asks for
+/// no finer resolution than this. It is what keeps a pair resting against
+/// each other, or closing slowly, from demanding ever smaller steps.
+pub const CONTACT_RESOLUTION: f64 = 0.25;
+
+/// Longest step that cannot carry any approaching pair through each other if
+/// every body kept its present velocity:
+///
+/// ```text
+/// min over pairs with r_ij · v_ij < 0 of max(d_ij − R_i − R_j, CONTACT_RESOLUTION (R_i + R_j)) / |v_ij|
+/// ```
+///
+/// The gap divided by the full relative speed is a lower bound on the
+/// straight-line time to contact, so a step no longer than it ends with the
+/// pair at most touching; once the gap is smaller than a quarter of the
+/// contact separation the step is allowed to overlap them by that much,
+/// which the end-of-step overlap test then catches. Pairs that are separating
+/// or at rest relative to each other do not count. Infinite when no pair is
+/// closing. The caller (`Simulation::choose_dt`) only ever shortens a step
+/// with this, never lengthens one.
+pub fn time_to_contact(pos: &[Vec3], vel: &[Vec3], radius: &[f64]) -> f64 {
+    let n = pos.len();
+    let mut best = f64::INFINITY;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let r = pos[j] - pos[i];
+            let v = vel[j] - vel[i];
+            if r.dot(v) >= 0.0 {
+                continue;
+            }
+            let sum = radius[i] + radius[j];
+            let reach = (r.norm() - sum).max(CONTACT_RESOLUTION * sum);
+            let t = reach / v.norm();
+            if t < best {
+                best = t;
+            }
+        }
+    }
+    best
+}
+
 /// Indices of all overlapping pairs.
 pub fn detect_overlaps(bodies: &[Body]) -> Vec<(usize, usize)> {
     let n = bodies.len();
@@ -154,20 +200,42 @@ struct Contact {
     approaching: bool,
 }
 
+/// Geometry of a contact between two overlapping spheres.
+///
+/// Overlaps are found at the end of a step, when the centres are already
+/// closer than the contact separation `D = R_a + R_b`. Between contact and
+/// now the pair's relative motion is, to the accuracy of the step, a
+/// two-body problem, which conserves its energy and its angular momentum
+/// `h = |r × v|` per unit reduced mass; the speed and angle *at contact* are
+/// therefore backed out of the present state:
+///
+/// ```text
+/// v_c² = v² − 2 G (m_a + m_b) (1/d − 1/D),   sin θ_c = h / (D v_c)
+/// ```
+///
+/// The present values would bias both towards hit-and-run: the pair has
+/// fallen deeper into its mutual well since contact, and `h = d v sin θ` is
+/// fixed while `d v` has grown. The normal, along which a bounce acts, is
+/// the present separation direction.
 fn contact(a: &Body, b: &Body, g: f64) -> Contact {
-    let d = b.position - a.position;
-    let normal = d.try_normalized().unwrap_or_else(|| (b.velocity - a.velocity).try_normalized().unwrap_or(Vec3::X));
+    let r = b.position - a.position;
+    let d = r.norm();
+    let big_d = a.radius() + b.radius();
+    let m = a.mass() + b.mass();
     let v_rel = b.velocity - a.velocity;
-    let vn = v_rel.dot(normal);
-    let speed = v_rel.norm();
-    let impact_angle = if speed > 0.0 { (v_rel.cross(normal).norm() / speed).clamp(0.0, 1.0).asin() } else { 0.0 };
-    Contact {
-        normal,
-        impact_speed: speed,
-        escape_speed: (2.0 * g * (a.mass() + b.mass()) / (a.radius() + b.radius())).sqrt(),
-        impact_angle,
-        approaching: vn < 0.0,
-    }
+    let normal = r.try_normalized().unwrap_or_else(|| v_rel.try_normalized().unwrap_or(Vec3::X));
+    let (impact_speed, impact_angle) = if d > 0.0 {
+        // A pair placed overlapping by hand may carry too little energy to
+        // have come in from contact at all; it is then treated as at rest.
+        let v_c = (v_rel.norm_sq() - 2.0 * g * m * (1.0 / d - 1.0 / big_d)).max(0.0).sqrt();
+        let h = r.cross(v_rel).norm();
+        let sin_theta = if v_c > 0.0 { (h / (big_d * v_c)).min(1.0) } else { 0.0 };
+        (v_c, sin_theta.asin())
+    } else {
+        // Coincident centres: no separation to back the state out along.
+        (v_rel.norm(), 0.0)
+    };
+    Contact { normal, impact_speed, escape_speed: (2.0 * g * m / big_d).sqrt(), impact_angle, approaching: v_rel.dot(normal) < 0.0 }
 }
 
 /// Decide merge vs bounce for a contact in `Physical` mode.
@@ -365,6 +433,57 @@ mod tests {
         assert_eq!(ev.len(), 1);
         assert!(matches!(ev[0].outcome, CollisionOutcome::Bounced { .. }), "{:?}", ev[0]);
         assert!(ev[0].impact_angle > 1.4);
+    }
+
+    /// Overlaps are found after the step, with the centres already inside
+    /// the contact separation D. The reported speed and angle must be those
+    /// at contact, backed out through the pair's conserved energy and
+    /// angular momentum, not the present (faster, more tangential) ones.
+    #[test]
+    fn contact_quantities_are_backed_out_to_the_contact_separation() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Iron, 2.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let rb = Body::uniform("B", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+        let big_d = s.bodies()[0].radius() + rb;
+        let d = 0.8 * big_d;
+        let r = Vec3::new(d, 0.0, 0.0);
+        let v = Vec3::new(-30.0, 40.0, 0.0); // present relative velocity: 50 at 53° from the normal
+        s.add(Body::uniform("B", Material::Iron, 1.0, r, v).unwrap());
+        let ev = resolve(&mut s, CollisionMode::Bounce);
+        assert_eq!(ev.len(), 1);
+        let h = r.cross(v).norm(); // = d · |v| · sin θ_now, conserved along the approach
+        let v_c = (v.norm_sq() - 2.0 * 3.0 * (1.0 / d - 1.0 / big_d)).sqrt();
+        assert_relative_eq!(ev[0].impact_speed, v_c, max_relative = 1e-12);
+        assert_relative_eq!(ev[0].impact_angle, (h / (big_d * v_c)).asin(), max_relative = 1e-12);
+        // Slower and less grazing than the overlapped state suggests.
+        assert!(ev[0].impact_speed < v.norm());
+        assert!(ev[0].impact_angle < (0.8f64).asin());
+        // A pair exactly at contact reads its present state.
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Iron, 2.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Iron, 1.0, Vec3::new(big_d * (1.0 - 1e-15), 0.0, 0.0), v).unwrap());
+        let ev = resolve(&mut s, CollisionMode::Bounce);
+        assert_relative_eq!(ev[0].impact_speed, 50.0, max_relative = 1e-9);
+        assert_relative_eq!(ev[0].impact_angle, (0.8f64).asin(), max_relative = 1e-9);
+    }
+
+    /// Only pairs that are closing count, the gap is measured between the
+    /// surfaces, and the clamp asks for no finer resolution than a quarter of
+    /// the contact separation.
+    #[test]
+    fn time_to_contact_counts_closing_pairs_only() {
+        let radius = vec![1.0, 1.0, 1.0];
+        let pos = vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 0.0)];
+        // Body 1 closes on body 0 at speed 2 across a gap of 8; body 2 recedes.
+        let vel = vec![Vec3::ZERO, Vec3::new(-2.0, 0.0, 0.0), Vec3::new(0.0, 5.0, 0.0)];
+        assert_relative_eq!(time_to_contact(&pos, &vel, &radius), 4.0, max_relative = 1e-12);
+        // Nothing closing: no limit.
+        let vel = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 5.0, 0.0)];
+        assert_eq!(time_to_contact(&pos, &vel, &radius), f64::INFINITY);
+        // Touching and still closing: a quarter of the contact separation at the closing speed.
+        let pos = vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)];
+        let vel = vec![Vec3::ZERO, Vec3::new(-4.0, 0.0, 0.0)];
+        assert_relative_eq!(time_to_contact(&pos, &vel, &radius[..2]), CONTACT_RESOLUTION * 2.0 / 4.0, max_relative = 1e-12);
     }
 
     #[test]
