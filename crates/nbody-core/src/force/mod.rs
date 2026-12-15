@@ -6,8 +6,8 @@
 //! a_i = −G Σ_j m_j (r_i − r_j) / (|r_i − r_j|² + ε²)^{3/2}
 //! ```
 //!
-//! * [`direct`] sums every pair exactly: O(N²), the right choice below a few
-//!   thousand bodies and the reference the tree is tested against.
+//! * [`direct`] sums every pair exactly: O(N²), the right choice below a
+//!   thousand or so bodies and the reference the tree is tested against.
 //! * [`barnes_hut`] groups distant bodies into multipole (monopole) nodes of
 //!   an octree: O(N log N) with a controllable error set by the opening angle;
 //!   with the crate's `parallel` feature (on by default in the CLI, never in

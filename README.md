@@ -97,8 +97,13 @@ need `'wasm-unsafe-eval'` in `script-src`.
 
 **Gravity.** Every body pulls on every other with Newton's inverse-square
 force. For `N` bodies that is `N(N−1)/2` pair forces per step, which the
-code sums exactly by default and approximates with a Barnes–Hut tree when
-`N` gets large (hundreds to hundreds of thousands).
+code sums exactly by default. A Barnes–Hut tree can approximate the sum
+instead; it pays off from roughly a thousand bodies upward (on one thread
+it draws level with direct summation between `N` = 1000 and 2000 and is
+twice as fast at 4000, three times at 8000, with θ = 0.5; the CLI's
+multi-threaded traversal brings the crossover down to about 500), so the
+`plummer` and `galaxy-collision` presets, with 200–250 bodies, use it as a
+demonstration rather than for speed.
 
 **Bodies are layered spheres.** Each body is a stack of concentric shells,
 each made of one material (iron, rock, ice, water, gas, stellar plasma,
