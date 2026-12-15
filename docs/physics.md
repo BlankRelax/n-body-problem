@@ -299,7 +299,9 @@ a thousand of one; it matters for a stellar interloper. The tracker therefore
 * declares **Ejected** once `ε > 0`, it is receding and it has passed its
   start distance, reporting the outgoing `v∞` and the deflection angle;
 * reports **Merged** from the collision log;
-* lists which original members were themselves unbound by the visit.
+* lists which original members were themselves unbound by the visit
+  (worked out from the current state when a report asks for it, not
+  kept up to date every step).
 
 The scan in `presets.rs` (`scan_capture_lag`) shows the three regimes as
 Jupiter's phase is varied: a pass in front of Jupiter brakes the rogue

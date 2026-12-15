@@ -442,8 +442,6 @@ pub struct ProjectileTracker {
     pub outcome: Outcome,
     /// Original bodies absorbed by the projectile.
     pub absorbed: Vec<String>,
-    /// Original bodies that were bound at injection and are now unbound.
-    pub displaced: Vec<String>,
     /// The secondary whose Hill sphere the projectile is currently inside.
     pub encounter_with: Option<String>,
     /// `true` for a projectile launched from an explicit position inside the
@@ -527,7 +525,6 @@ impl ProjectileTracker {
             apoapsis_passages: 0,
             outcome: Outcome::InFlight { phase: Phase::Approaching },
             absorbed: Vec::new(),
-            displaced: Vec::new(),
             encounter_with: None,
             launched: false,
             bounces: 0,
@@ -639,22 +636,6 @@ impl ProjectileTracker {
             self.last_radial_sign = sign;
         }
 
-        if system.len() <= 256 {
-            self.displaced.clear();
-            for &(oid, was_bound) in &self.initially_bound {
-                if !was_bound {
-                    continue;
-                }
-                if let Some(j) = system.index_of(oid) {
-                    if let Some((e, ..)) = specific_energy_relative(system, j) {
-                        if e > 0.0 {
-                            self.displaced.push(system.bodies()[j].name.clone());
-                        }
-                    }
-                }
-            }
-        }
-
         // Energy is exchanged only during encounters, so once the projectile
         // is past periapsis, clear of every secondary, and has ε < 0, it is
         // bound: it will come back. The exception is a bounce, which turns
@@ -708,6 +689,31 @@ impl ProjectileTracker {
         self.rebound_from.as_ref().map(|(_, name)| name.as_str())
     }
 
+    /// Names of the original bodies that were bound to the rest of the
+    /// system when the projectile was injected and are unbound now, in the
+    /// order they had then.
+    ///
+    /// Computed on request rather than kept up to date by [`update`](Self::update):
+    /// it costs a pass over every pair (one specific energy per original
+    /// body), nothing in the verdict depends on it, and it is only ever read
+    /// in reports.
+    pub fn displaced(&self, system: &NBodySystem) -> Vec<String> {
+        let mut out = Vec::new();
+        for &(oid, was_bound) in &self.initially_bound {
+            if !was_bound {
+                continue;
+            }
+            if let Some(j) = system.index_of(oid) {
+                if let Some((e, ..)) = specific_energy_relative(system, j) {
+                    if e > 0.0 {
+                        out.push(system.bodies()[j].name.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Osculating elements of the projectile about the rest of the system.
     pub fn current_elements(&self, system: &NBodySystem) -> Option<OrbitalElements> {
         let idx = system.index_of(self.id)?;
@@ -716,7 +722,8 @@ impl ProjectileTracker {
         Some(orbit::elements_from_state(mu, r, v))
     }
 
-    pub fn summary(&self) -> String {
+    /// A multi-line report; `system` is needed for the [`displaced`](Self::displaced) list.
+    pub fn summary(&self, system: &NBodySystem) -> String {
         let mut s = format!("{}: {}", self.name, self.outcome.label());
         s.push_str(&format!(
             "\n  closest approach to barycentre {:.4e} m at t={:.4e} s; periapsis passages {}, apoapsis passages {}",
@@ -732,8 +739,9 @@ impl ProjectileTracker {
         if !self.absorbed.is_empty() {
             s.push_str(&format!("\n  absorbed: {}", self.absorbed.join(", ")));
         }
-        if !self.displaced.is_empty() {
-            s.push_str(&format!("\n  unbound by the encounter: {}", self.displaced.join(", ")));
+        let displaced = self.displaced(system);
+        if !displaced.is_empty() {
+            s.push_str(&format!("\n  unbound by the encounter: {}", displaced.join(", ")));
         }
         s
     }
@@ -956,7 +964,31 @@ mod tests {
         let t = sim.trackers.last().unwrap();
         let q = orbit::hyperbolic_periapsis(1.0, v_inf, b);
         assert_relative_eq!(t.closest_approach, q, max_relative = 1e-3);
-        assert!(t.displaced.is_empty());
+        assert!(t.displaced(&sim.system).is_empty());
+    }
+
+    /// The list of original bodies the visit unbound is worked out when a
+    /// report asks for it, from the state at that moment, not kept up to
+    /// date every step: empty while everything stays bound, and naming a
+    /// planet as soon as it is thrown above the escape speed.
+    #[test]
+    fn displaced_bodies_are_listed_on_request() {
+        let mut s = NBodySystem::new(1.0);
+        let star = s.add(Body::uniform("M", Material::Plasma, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let p1 = s.add(Body::uniform("P1", Material::Rock, 1e-3, Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO).unwrap());
+        let p2 = s.add(Body::uniform("P2", Material::Rock, 1e-3, Vec3::new(-3.0, 0.0, 0.0), Vec3::ZERO).unwrap());
+        s.set_circular_orbit(p1, star, Vec3::Z).unwrap();
+        s.set_circular_orbit(p2, star, Vec3::Z).unwrap();
+        let proj = SphericalStructure::uniform_with_mass(Material::Rock, 1e-9).unwrap();
+        let spec = ProjectileSpec::new("p", proj, 1.0, 2.0).with_start_distance(50.0);
+        let (_, tracker) = inject(&mut s, &spec).unwrap();
+        assert!(tracker.displaced(&s).is_empty());
+        assert!(!tracker.summary(&s).contains("unbound"));
+        // Three times its circular speed, well above escape: P2 is leaving,
+        // the star and P1 remain bound to the rest.
+        s.get_mut(p2).unwrap().velocity *= 3.0;
+        assert_eq!(tracker.displaced(&s), vec!["P2".to_string()]);
+        assert!(tracker.summary(&s).contains("unbound by the encounter: P2"));
     }
 
     #[test]

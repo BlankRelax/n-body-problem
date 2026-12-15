@@ -1485,9 +1485,10 @@ impl App {
                 "specific energy {:+.3e} J/kg (was {:+.3e}); periapsis passages {}, apoapsis passages {}",
                 t.specific_energy, t.initial_specific_energy, t.periapsis_passages, t.apoapsis_passages
             ));
-            if !t.displaced.is_empty() {
+            let displaced = t.displaced(&self.sim.system);
+            if !displaced.is_empty() {
                 ui.label(
-                    egui::RichText::new(format!("unbound by the encounter: {}", t.displaced.join(", ")))
+                    egui::RichText::new(format!("unbound by the encounter: {}", displaced.join(", ")))
                         .color(Color32::from_rgb(240, 120, 120)),
                 );
             }

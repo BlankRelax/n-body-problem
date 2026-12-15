@@ -458,7 +458,7 @@ impl Shell {
             }
             "outcome" => {
                 let t = self.sim.trackers.last().ok_or_else(|| anyhow!("no projectile launched yet"))?;
-                println!("{}", report::tracker_summary(t, &self.units));
+                println!("{}", report::tracker_summary(t, &self.sim.system, &self.units));
                 if let Some(el) = t.current_elements(&self.sim.system) {
                     println!("  now: {}", report::elements_line(&el, &self.units));
                 }

@@ -392,7 +392,7 @@ fn cmd_projectile(
     }
     let tracker = shell.sim.trackers.last().unwrap().clone();
     println!();
-    println!("{}", report::tracker_summary(&tracker, &u));
+    println!("{}", report::tracker_summary(&tracker, &shell.sim.system, &u));
     match &tracker.outcome {
         Outcome::Captured { elements, .. } => println!("  orbit: {}", report::elements_line(elements, &u)),
         Outcome::InFlight { .. } | Outcome::Undetermined => {

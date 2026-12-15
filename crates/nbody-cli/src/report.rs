@@ -326,7 +326,7 @@ pub fn outcome_label(o: &Outcome, u: &Units) -> String {
     }
 }
 
-pub fn tracker_summary(t: &ProjectileTracker, u: &Units) -> String {
+pub fn tracker_summary(t: &ProjectileTracker, system: &NBodySystem, u: &Units) -> String {
     let mut s = format!("{}: {}", t.name, outcome_label(&t.outcome, u));
     let _ = write!(
         s,
@@ -353,8 +353,9 @@ pub fn tracker_summary(t: &ProjectileTracker, u: &Units) -> String {
     if !t.absorbed.is_empty() {
         let _ = write!(s, "\n  absorbed: {}", t.absorbed.join(", "));
     }
-    if !t.displaced.is_empty() {
-        let _ = write!(s, "\n  unbound by the encounter: {}", t.displaced.join(", "));
+    let displaced = t.displaced(system);
+    if !displaced.is_empty() {
+        let _ = write!(s, "\n  unbound by the encounter: {}", displaced.join(", "));
     }
     s
 }
