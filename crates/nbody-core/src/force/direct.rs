@@ -1,10 +1,12 @@
 //! Exact pairwise summation, O(N²).
 //!
 //! Each pair is visited once and Newton's third law is applied, halving the
-//! work; the inner loop is branch-free apart from the coincident-point guard.
-//! The same loop can gather the pair statistics the adaptive time-step
-//! policy needs ([`PairStats`]) for one multiply and one compare per pair,
-//! sparing it a second pass over the pairs.
+//! work. The inner loop walks the three slices past `i` together, so there
+//! is no bounds check per pair, and the coincident-point guard is a select
+//! on the inverse cube rather than a branch. The same loop can gather the
+//! pair statistics the adaptive time-step policy needs ([`PairStats`]) for
+//! one multiply and one compare per pair, sparing it a second pass over the
+//! pairs.
 
 use super::PairStats;
 use crate::vector::Vec3;
@@ -27,30 +29,35 @@ fn kernel<const STATS: bool>(pos: &[Vec3], mass: &[f64], g: f64, softening: f64,
     out.clear();
     out.resize(n, Vec3::ZERO);
     let eps2 = softening * softening;
+    let mass = &mass[..n];
     let mut max_inv_t2: f64 = 0.0;
     for i in 0..n {
-        let pi = pos[i];
-        let mi = mass[i];
+        // Body `i` and the bodies after it, as three slices of equal length
+        // walked in step: the compiler then knows every index is in range.
+        let (pos_i, pos_rest) = pos.split_at(i + 1);
+        let (mass_i, mass_rest) = mass.split_at(i + 1);
+        let (out_i, out_rest) = out.split_at_mut(i + 1);
+        let (pi, mi) = (pos_i[i], mass_i[i]);
         let mut ai = Vec3::ZERO;
-        for j in (i + 1)..n {
-            let d = pos[j] - pi;
+        for ((pj, mj), oj) in pos_rest.iter().zip(mass_rest).zip(out_rest.iter_mut()) {
+            let d = *pj - pi;
             let r2 = d.norm_sq() + eps2;
-            if r2 <= 0.0 {
-                continue;
-            }
-            let inv_r3 = 1.0 / (r2 * r2.sqrt());
-            ai += d * (g * mass[j] * inv_r3);
-            out[j] -= d * (g * mi * inv_r3);
+            // Coincident unsoftened points (r2 == 0) contribute nothing: `d`
+            // is then the zero vector, so a zero inverse cube does the same
+            // as skipping the pair, without a branch in the loop.
+            let inv_r3 = if r2 > 0.0 { 1.0 / (r2 * r2.sqrt()) } else { 0.0 };
+            ai += d * (g * *mj * inv_r3);
+            *oj -= d * (g * mi * inv_r3);
             if STATS {
                 // A compare rather than `f64::max`, whose NaN handling costs
                 // several instructions per pair; a NaN simply never wins.
-                let inv_t2 = inv_r3 * (mi + mass[j]);
+                let inv_t2 = inv_r3 * (mi + *mj);
                 if inv_t2 > max_inv_t2 {
                     max_inv_t2 = inv_t2;
                 }
             }
         }
-        out[i] += ai;
+        out_i[i] += ai;
     }
     max_inv_t2
 }
