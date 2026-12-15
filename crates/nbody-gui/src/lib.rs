@@ -972,12 +972,32 @@ impl App {
         }
     }
 
+    /// Give the body whose name is being edited the typed name, if that is
+    /// new and not blank. True if it was renamed.
+    fn commit_rename(&mut self) -> bool {
+        let Some(id) = self.edit_loaded_for else { return false };
+        let name = self.edit_name.trim();
+        if name.is_empty() || self.sim.system.get(id).is_none_or(|b| b.name == name) {
+            return false;
+        }
+        // `get_mut` marks the system as edited, so it is reached only for a real change.
+        if let Some(b) = self.sim.system.get_mut(id) {
+            b.name = name.to_string();
+        }
+        true
+    }
+
     fn body_editor(&mut self, ui: &mut egui::Ui, id: BodyId) {
-        let body = self.sim.system.get(id).unwrap().clone();
         if self.edit_loaded_for != Some(id) {
-            self.edit_name = body.name.clone();
+            // The selection moved on (a click in the list above) with a name
+            // typed for the body before and not yet committed: its text
+            // field is not drawn this frame, so it would never report losing
+            // focus. Commit that name first, then load this body's.
+            self.commit_rename();
+            self.edit_name = self.sim.system.get(id).unwrap().name.clone();
             self.edit_loaded_for = Some(id);
         }
+        let body = self.sim.system.get(id).unwrap().clone();
         ui.heading(&body.name);
         let (u_len, u_mass, u_vel) = (self.units.length, self.units.mass, self.units.velocity());
         let mut changed = false;
@@ -1025,17 +1045,15 @@ impl App {
             });
             ui.end_row();
         });
-        let rename = rename && !self.edit_name.trim().is_empty() && self.edit_name.trim() != body.name;
+        if rename && self.commit_rename() {
+            changed = true;
+        }
         // Borrow the body mutably only when something was edited: `get_mut`
         // marks the system as modified, which throws away the integrator's
         // cached accelerations, so doing it on every frame a body is merely
         // selected would cost a force evaluation per frame.
-        if rename || mass_changed || radius_changed || material_changed || new_kind != body.kind || pos_changed || vel_changed {
+        if mass_changed || radius_changed || material_changed || new_kind != body.kind || pos_changed || vel_changed {
             let b = self.sim.system.get_mut(id).unwrap();
-            if rename {
-                b.name = self.edit_name.trim().to_string();
-                changed = true;
-            }
             if mass_changed && new_mass > 0.0 {
                 let _ = b.set_mass(new_mass * u_mass);
                 changed = true;
@@ -2505,5 +2523,40 @@ mod tests {
                 assert!(p.distance(start) <= 1.01 * travelled + 1.0, "{}: trail point {} au from the path", b.name, p.distance(start) / au);
             }
         }
+    }
+
+    /// A name typed for a body is kept when the selection moves on to
+    /// another body before Enter: the old editor is not drawn that frame,
+    /// so nothing else would ever commit it. Moving on without typing, or
+    /// with a blank name, changes nothing.
+    #[test]
+    fn typed_name_is_kept_when_the_selection_moves_on() {
+        let mut app = App::new();
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        let mars = app.sim.system.find("Mars").map(|b| b.id()).expect("Mars");
+        let ctx = egui::Context::default();
+        let mut show = |app: &mut App| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            });
+        };
+        app.selected = Some(earth);
+        show(&mut app);
+        assert_eq!(app.edit_loaded_for, Some(earth));
+        app.edit_name = "  Terra ".into();
+        app.selected = Some(mars);
+        show(&mut app);
+        assert_eq!(app.sim.system.get(earth).unwrap().name, "Terra");
+        assert_eq!(app.edit_name, "Mars");
+        let generation = app.sim.system.generation();
+        app.selected = Some(earth);
+        show(&mut app);
+        assert_eq!(app.sim.system.generation(), generation);
+        assert_eq!(app.edit_name, "Terra");
+        app.edit_name = "   ".into();
+        app.selected = Some(mars);
+        show(&mut app);
+        assert_eq!(app.sim.system.get(earth).unwrap().name, "Terra");
+        assert_eq!(app.sim.system.generation(), generation);
     }
 }
