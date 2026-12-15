@@ -252,6 +252,10 @@ Details and references are in [docs/physics.md](docs/physics.md).
 A scenario is a TOML file. Angles are in degrees, custom densities always in
 kg/m³, everything else in the declared units. Bodies are positioned either
 explicitly or by Keplerian elements relative to a body listed above them.
+Every key is optional, and a key the code does not know is an error that
+names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
+... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
+place.
 
 ```toml
 name = "Sun, Earth and a comet"
@@ -460,7 +464,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 127 unit tests, among them:
+`cargo test --workspace` runs 129 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -514,7 +518,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   step.
 * A scenario file whose custom material has a coefficient of restitution
   outside [0, 1] is refused when it is built, naming the body and the
-  property.
+  property; a misspelt key in any table (`v_inf`, `intergrator`,
+  `[simulaton]`, `eccentricity` in an orbit) is refused by name when it is
+  parsed, and every file in `scenarios/` loads and builds under that rule.
 * **Projectile energy** is the two-body relative energy: a projectile half
   as massive as its target starts with ε = ½ v∞² exactly, the energy of the
   elements the tracker reports.

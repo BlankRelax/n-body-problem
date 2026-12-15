@@ -42,7 +42,9 @@
 //! Angles are in degrees, densities of custom materials always in kg/m³,
 //! everything else in the declared units. Bodies may be positioned either
 //! explicitly (`position`, `velocity`) or by Keplerian elements relative to
-//! a previously listed body (`orbit`).
+//! a previously listed body (`orbit`). Every key is optional, but a key the
+//! code does not know (`v_inf` for `v_infinity`, `[simulaton]`) is an error
+//! naming it, so a misspelling cannot quietly leave the default in place.
 
 use crate::body::{Body, BodyKind};
 use crate::collision::CollisionMode;
@@ -80,7 +82,7 @@ pub enum ScenarioError {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct UnitSpec {
     pub length: String,
     pub mass: String,
@@ -108,7 +110,7 @@ impl UnitSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AdaptiveSpec {
     pub eta: f64,
     pub dt_min: f64,
@@ -122,7 +124,7 @@ impl Default for AdaptiveSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SimulationSpec {
     pub integrator: IntegratorKind,
     /// Fixed step in time units. Omitted: 1/1000 of the shortest orbital period.
@@ -160,6 +162,7 @@ impl Default for SimulationSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LayerSpec {
     pub outer_radius: f64,
     pub material: Material,
@@ -167,7 +170,7 @@ pub struct LayerSpec {
 
 /// Keplerian placement relative to another body; angles in degrees.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct OrbitSpec {
     pub around: String,
     pub a: f64,
@@ -195,7 +198,7 @@ impl Default for OrbitSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct BodySpec {
     pub name: String,
     pub kind: Option<BodyKind>,
@@ -213,7 +216,7 @@ pub struct BodySpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ProjectileFileSpec {
     pub name: String,
     pub mass: Option<f64>,
@@ -252,7 +255,7 @@ impl Default for ProjectileFileSpec {
 
 /// Hints for an interactive viewer. The physics ignores them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ViewSpec {
     /// Draw the Lagrange points of this `[primary, secondary]` pair of bodies.
     pub lagrange_points: Option<[String; 2]>,
@@ -265,7 +268,7 @@ pub struct ViewSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Scenario {
     pub name: String,
     pub description: String,
@@ -640,6 +643,45 @@ velocity = [0, 1, 0]
         // t_dyn = sqrt(1 / 2) → dt = 2π t_dyn / 1000
         let expected = 2.0 * std::f64::consts::PI * (0.5f64).sqrt() / 1000.0;
         assert_relative_eq!(built.config.timestep.nominal_dt(), expected, max_relative = 1e-12);
+    }
+
+    /// A misspelt key is refused by name instead of silently falling back
+    /// to its default, in every table of the file.
+    #[test]
+    fn unknown_keys_are_refused_by_name() {
+        for (text, key) in [
+            ("[projectile]\nv_inf = 3.0\n", "v_inf"),
+            ("[simulation]\nintergrator = \"rk4\"\n", "intergrator"),
+            ("[simulaton]\ndt = 0.1\n", "simulaton"),
+            ("[simulation.adaptive]\neta = 0.01\ndtmin = 1e-6\n", "dtmin"),
+            ("[units]\nlenght = \"au\"\n", "lenght"),
+            ("[[bodies]]\nname = \"a\"\nmass = 1\nmaterail = \"rock\"\n", "materail"),
+            ("[[bodies]]\nname = \"a\"\nmass = 1\norbit = { around = \"b\", a = 1, eccentricity = 0.5 }\n", "eccentricity"),
+            ("[[bodies]]\nlayers = [{ outer_radius = 1, material = \"rock\", thickness = 2 }]\n", "thickness"),
+            ("[view]\ntrail = 20\n", "trail"),
+        ] {
+            let e = Scenario::from_toml(text).unwrap_err();
+            assert!(matches!(e, ScenarioError::Parse(_)), "{text}: {e:?}");
+            assert!(e.to_string().contains(key), "{text}: {e}");
+        }
+    }
+
+    /// Every file in `scenarios/` loads under the strict parser and builds,
+    /// so the directory cannot carry a key the code does not know.
+    #[test]
+    fn every_scenario_file_loads_and_builds() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+        let mut loaded = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let sc = Scenario::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            sc.build().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            loaded += 1;
+        }
+        assert_eq!(loaded, crate::presets::names().len(), "one file per preset");
     }
 
     #[test]
