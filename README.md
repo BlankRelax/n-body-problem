@@ -407,8 +407,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * Collisions never fragment. A fast head-on impact accretes where reality
   would shatter both bodies.
 * Mergers assume complete differentiation (densest material innermost).
-* The Barnes–Hut tree uses monopoles only and is rebuilt every evaluation;
-  it is single-threaded.
+* The Barnes–Hut tree uses monopoles only and is rebuilt every evaluation.
+  The CLI traverses it on every core from 256 bodies up (nbody-core's
+  `parallel` cargo feature, which the web build does not enable); the tree
+  build, the direct kernel and the GUI are single-threaded.
 * Adaptive stepping is global (one Δt for all bodies) and breaks exact
   symplecticity; use it for few-body encounters, not for long cluster runs.
 * The GUI runs the integration on the UI thread and caps the work per frame,
@@ -418,13 +420,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 108 unit tests, among them:
+`cargo test --workspace` runs 109 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
   θ = 0.5 on a 2000-body cloud; coincident bodies terminate; a node the body
   itself lies in is never accepted, so two bodies in opposite corners of the
-  root cube get direct summation exactly even at θ = 0.7.
+  root cube get direct summation exactly even at θ = 0.7; the multi-threaded
+  traversal of a 1000-body cloud equals the single-threaded one bit for bit.
 * **Integrator orders** measured on an eccentric Kepler orbit (≥ 2 for
   leapfrog, ≥ 4 for the others); symplectic schemes keep bounded energy error
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.

@@ -7,12 +7,18 @@ repository.workspace = true
 authors.workspace = true
 description = "Newtonian N-body gravitational dynamics: symplectic integrators, Barnes-Hut, layered spherical bodies, collisions and projectile capture/ejection analysis"
 
+[features]
+# Spread the Barnes-Hut traversal over a thread pool (rayon). For native
+# builds with many bodies; the web GUI does not enable it (no threads there).
+parallel = ["dep:rayon"]
+
 [dependencies]
 serde.workspace = true
 toml.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 thiserror.workspace = true
+rayon = { version = "1", optional = true }
 
 [dev-dependencies]
 approx = "0.5"

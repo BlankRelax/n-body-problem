@@ -12,7 +12,7 @@ name = "nbody"
 path = "src/main.rs"
 
 [dependencies]
-nbody-core = { path = "../nbody-core" }
+nbody-core = { path = "../nbody-core", features = ["parallel"] }
 clap.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true

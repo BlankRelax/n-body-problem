@@ -153,7 +153,12 @@ would feel its own mass (the test
 thousand times heavier in opposite corners of the root cube at `θ = 0.7`).
 Cost is `O(N log N)` with a controllable error: with `θ = 0.5` the RMS
 relative force error on a random cloud is ~1e-2, with `θ = 0` the result is
-identical to direct summation (tested). Because the tree force is not exactly
+identical to direct summation (tested). Each body's traversal only reads the
+finished tree, so native builds with the crate's `parallel` feature (the CLI)
+spread the traversal of 256 or more bodies over a thread pool, each thread
+with its own stack; a body's terms are summed in the same order on any
+thread, so the result equals the single-threaded one bit for bit (tested on
+a 1000-body cloud). Because the tree force is not exactly
 antisymmetric, momentum is conserved only to the force-error level; the
 Plummer-cluster preset shows this as a ~1e-4 momentum drift per crossing
 time.

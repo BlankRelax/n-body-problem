@@ -17,6 +17,13 @@
 //! body and the node's centre of mass both lie inside the cube, whose
 //! diagonal is `s √3`, so for θ > 1/√3 the distance test alone could accept
 //! it and the body would feel its own mass.
+//!
+//! Each body's traversal reads the finished tree and writes only its own
+//! acceleration, so with the crate's `parallel` feature the traversal of a
+//! large system is spread over rayon's thread pool, every thread with its
+//! own stack. A body's terms are still summed in the same order on
+//! whichever thread, so the result equals the one-thread traversal bit for
+//! bit. The tree is built on one thread either way.
 
 use crate::vector::Vec3;
 
@@ -68,7 +75,27 @@ impl Scratch {
     pub fn tree(&self) -> &Octree {
         &self.tree
     }
+
+    /// Every body's acceleration from the tree as it stands, summed on the
+    /// calling thread with the kept stack.
+    fn traverse(&mut self, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, theta: f64, out: &mut [Vec3]) {
+        for (i, a) in out.iter_mut().enumerate() {
+            *a = self.tree.acceleration_on(i, pos, mass, g, softening, theta, &mut self.stack);
+        }
+    }
 }
+
+/// With the `parallel` feature, systems with at least this many bodies are
+/// traversed on the thread pool; smaller ones stay on the calling thread,
+/// whose whole evaluation takes about as long as waking the pool (measured
+/// on a four-core machine: the two paths take the same time at 250–300
+/// bodies, and at 500 the pool is twice as fast).
+#[cfg(feature = "parallel")]
+const PARALLEL_MIN_BODIES: usize = 256;
+
+/// Bodies handed to a thread at a time when traversing in parallel.
+#[cfg(feature = "parallel")]
+const PARALLEL_CHUNK: usize = 64;
 
 #[inline]
 fn octant(centre: Vec3, p: Vec3) -> usize {
@@ -252,11 +279,20 @@ pub fn accelerations_with(scratch: &mut Scratch, pos: &[Vec3], mass: &[f64], g: 
     if n < 2 {
         return;
     }
-    let Scratch { tree, stack } = scratch;
-    tree.rebuild(pos, mass);
-    for (i, a) in out.iter_mut().enumerate() {
-        *a = tree.acceleration_on(i, pos, mass, g, softening, theta, stack);
+    scratch.tree.rebuild(pos, mass);
+    #[cfg(feature = "parallel")]
+    {
+        if n >= PARALLEL_MIN_BODIES {
+            use rayon::prelude::*;
+            let tree = &scratch.tree;
+            out.par_iter_mut().enumerate().with_min_len(PARALLEL_CHUNK).for_each_init(
+                || Vec::with_capacity(64),
+                |stack, (i, a)| *a = tree.acceleration_on(i, pos, mass, g, softening, theta, stack),
+            );
+            return;
+        }
     }
+    scratch.traverse(pos, mass, g, softening, theta, out);
 }
 
 #[cfg(test)]
@@ -340,6 +376,24 @@ mod tests {
         accelerations(&pos, &mass, 1.0, 0.02, 0.5, &mut reused);
         assert_eq!(reused, fresh);
         assert_eq!(Octree::build(&pos, &mass).node_count(), scratch.tree().node_count());
+    }
+
+    /// With the `parallel` feature a 1000-body cloud is traversed on the
+    /// thread pool; the sum for each body is still taken in the same order,
+    /// so the accelerations must equal the one-thread traversal's bit for
+    /// bit (without the feature both calls take the same path).
+    #[test]
+    fn parallel_traversal_matches_the_serial_one_exactly() {
+        let (pos, mass) = cloud(1000, 5);
+        #[cfg(feature = "parallel")]
+        assert!(pos.len() >= PARALLEL_MIN_BODIES);
+        let mut scratch = Scratch::default();
+        let mut pooled = Vec::new();
+        accelerations_with(&mut scratch, &pos, &mass, 1.0, 0.02, 0.5, &mut pooled);
+        let mut serial = vec![Vec3::ZERO; pos.len()];
+        scratch.traverse(&pos, &mass, 1.0, 0.02, 0.5, &mut serial);
+        assert_eq!(pooled, serial);
+        assert!(pooled.iter().all(|a| a.norm() > 0.0));
     }
 
     #[test]

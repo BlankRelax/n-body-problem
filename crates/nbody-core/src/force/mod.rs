@@ -9,7 +9,9 @@
 //! * [`direct`] sums every pair exactly: O(N²), the right choice below a few
 //!   thousand bodies and the reference the tree is tested against.
 //! * [`barnes_hut`] groups distant bodies into multipole (monopole) nodes of
-//!   an octree: O(N log N) with a controllable error set by the opening angle.
+//!   an octree: O(N log N) with a controllable error set by the opening angle;
+//!   with the crate's `parallel` feature (on by default in the CLI, never in
+//!   the web build) its traversal of a large system uses every core.
 //!
 //! Softening removes the singularity of the point-mass potential; with ε = 0
 //! the kernel is exact Newtonian gravity. Collisions between finite-size
