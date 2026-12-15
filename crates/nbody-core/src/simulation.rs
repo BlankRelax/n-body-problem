@@ -3,7 +3,7 @@
 //! (energy error, collision log, projectile trackers) up to date.
 
 use crate::body::BodyId;
-use crate::collision::{self, CollisionEvent, CollisionMode};
+use crate::collision::{self, CollisionEvent, CollisionMode, CollisionOutcome};
 use crate::diagnostics::{ConservationTracker, Diagnostics};
 use crate::force::{self, ForceMethod};
 use crate::integrator::{Integrator, IntegratorKind, State};
@@ -90,6 +90,12 @@ pub fn clock_resolution(t: f64) -> f64 {
 /// small a closing pair is.
 pub const CONTACT_STEP_FLOOR: f64 = 1e-3;
 
+/// How far back from the end of the collision log a new bounce looks for
+/// an earlier bounce of the same pair to fold into (see
+/// [`Simulation::collisions`]): a few pairs can rest against each other at
+/// once and take turns in the log.
+const LOG_FOLD_LOOKBACK: usize = 16;
+
 pub struct Simulation {
     pub system: NBodySystem,
     config: SimulationConfig,
@@ -114,7 +120,15 @@ pub struct Simulation {
     pub steps: u64,
     pub force_evaluations: u64,
     pub last_dt: f64,
+    /// The collision log. A pair that keeps bouncing (a resting contact in
+    /// Bounce mode is pulled back into overlap by gravity every step and
+    /// bounces again) is folded into one entry whose `count` grows and
+    /// whose energy and angular-momentum changes are the totals, so the log
+    /// stays short while the physics is untouched; [`collision_count`]
+    /// (`Self::collision_count`) counts every event.
     pub collisions: Vec<CollisionEvent>,
+    /// Every collision event so far, including those folded into one log entry.
+    pub collision_count: u64,
     pub trackers: Vec<ProjectileTracker>,
     pub conservation: ConservationTracker,
 }
@@ -128,6 +142,7 @@ impl std::fmt::Debug for Simulation {
             .field("steps", &self.steps)
             .field("force_evaluations", &self.force_evaluations)
             .field("collisions", &self.collisions.len())
+            .field("collision_count", &self.collision_count)
             .field("trackers", &self.trackers.len())
             .finish()
     }
@@ -151,6 +166,7 @@ impl Simulation {
             steps: 0,
             force_evaluations: 0,
             collisions: Vec::new(),
+            collision_count: 0,
             trackers: Vec::new(),
             conservation,
         }
@@ -313,7 +329,33 @@ impl Simulation {
         for t in &mut self.trackers {
             t.update(&self.system, &new_events);
         }
-        self.collisions.extend(new_events);
+        for e in new_events {
+            self.log_collision(e);
+        }
+    }
+
+    /// Append an event to the log, folding a bounce into the entry of an
+    /// earlier bounce of the same pair when that entry is among the last
+    /// few and only bounces have been logged since (a merger in between
+    /// means it is no longer the same resting contact).
+    fn log_collision(&mut self, event: CollisionEvent) {
+        self.collision_count += 1;
+        if matches!(event.outcome, CollisionOutcome::Bounced { .. }) {
+            let pair = (event.a.min(event.b), event.a.max(event.b));
+            for prev in self.collisions.iter_mut().rev().take(LOG_FOLD_LOOKBACK) {
+                if !matches!(prev.outcome, CollisionOutcome::Bounced { .. }) {
+                    break;
+                }
+                if (prev.a.min(prev.b), prev.a.max(prev.b)) == pair {
+                    prev.count += event.count;
+                    prev.last_time = event.last_time;
+                    prev.energy_change += event.energy_change;
+                    prev.angular_momentum_change += event.angular_momentum_change;
+                    return;
+                }
+            }
+        }
+        self.collisions.push(event);
     }
 
     /// Advance until `duration` has elapsed; returns the number of steps.
@@ -407,7 +449,6 @@ impl Simulation {
 mod tests {
     use super::*;
     use crate::body::Body;
-    use crate::collision::CollisionOutcome;
     use crate::material::Material;
     use crate::orbit;
     use crate::units::*;
@@ -668,6 +709,46 @@ mod tests {
             assert!(sim.collisions[0].impact_angle < 1e-6);
             assert!(sim.collisions[0].impact_speed > 19.0 * sim.collisions[0].escape_speed);
         }
+    }
+
+    /// In Bounce mode a pair that has come to rest against each other is
+    /// pulled back into overlap by gravity every step and bounces again,
+    /// which used to add an event to the log each time without end. Those
+    /// repeats fold into one entry per pair whose count, energy and
+    /// angular-momentum changes total them, while `collision_count` still
+    /// counts every event. Two resting pairs taking turns stay two entries.
+    #[test]
+    fn resting_contact_is_logged_as_one_entry() {
+        let mut s = NBodySystem::new(1.0);
+        let r = Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+        for (name, x) in [("A", 0.0), ("B", 2.0 * r), ("C", 100.0), ("D", 100.0 + 2.0 * r)] {
+            s.add(Body::uniform(name, Material::Rock, 1.0, Vec3::new(x, 0.0, 0.0), Vec3::ZERO).unwrap());
+        }
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Leapfrog,
+            timestep: TimestepPolicy::fixed(1e-4),
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Bounce,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        for _ in 0..300 {
+            sim.step();
+        }
+        assert!(sim.collision_count > 40, "{}", sim.collision_count);
+        assert_eq!(sim.collisions.len(), 2, "{:?}", sim.collisions);
+        let mut counted = 0;
+        let mut energy = 0.0;
+        for e in &sim.collisions {
+            assert!(matches!(e.outcome, CollisionOutcome::Bounced { .. }), "{e:?}");
+            assert!(e.count > 20 && e.last_time > e.time, "{e:?}");
+            counted += e.count as u64;
+            energy += e.energy_change;
+        }
+        assert_eq!(counted, sim.collision_count);
+        assert_relative_eq!(energy, sim.conservation.collision_energy_change, max_relative = 1e-12);
+        assert_eq!(sim.system.len(), 4);
+        let pairs: Vec<_> = sim.collisions.iter().map(|e| (e.a_name.as_str(), e.b_name.as_str())).collect();
+        assert_eq!(pairs, [("A", "B"), ("C", "D")]);
     }
 
     #[test]

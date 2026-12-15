@@ -204,6 +204,19 @@ only through the positional correction that separates the spheres). The
 conservation tracker books every event's `ΔE` and `ΔL`, so the reported
 energy and angular-momentum errors are purely numerical.
 
+An event's `ΔE` and `ΔL` are worked out from the bodies it touched: their
+kinetic energies and orbital angular momenta, and the potential terms
+between them and every other body (after a merger, the survivor's against
+the rest of the system, since it has moved to the pair's centre of mass).
+That is O(N) per event instead of two sums over every pair, and equals the
+change of the system totals to round-off
+(`event_bookkeeping_matches_the_system_totals`). The simulation's log folds
+a pair that keeps bouncing into one entry: a resting contact in Bounce mode
+is pulled back into overlap by gravity every step and bounces again, so the
+entry carries the count of bounces, the time of the last one and the summed
+`ΔE` and `ΔL`, and `Simulation::collision_count` counts every event
+(`resting_contact_is_logged_as_one_entry`).
+
 ## 5. Keplerian machinery (`orbit.rs`)
 
 State ↔ element conversions use the standard perifocal frame with the

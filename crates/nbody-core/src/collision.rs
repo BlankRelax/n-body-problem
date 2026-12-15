@@ -106,6 +106,22 @@ pub struct CollisionEvent {
     #[serde(default)]
     pub angular_momentum_change: Vec3,
     pub outcome: CollisionOutcome,
+    /// How many consecutive bounces of this pair the entry stands for. An
+    /// event as [`resolve`] returns it is always one; the simulation's log
+    /// folds a pair that keeps bouncing (a resting contact in Bounce mode
+    /// re-overlaps under gravity and bounces again every step) into one
+    /// entry whose `energy_change` and `angular_momentum_change` are the
+    /// totals, whose `time` and contact quantities are the first bounce's
+    /// and whose `last_time` is the latest.
+    #[serde(default = "one")]
+    pub count: u32,
+    /// Time of the last bounce folded into this entry (`time` for a single event).
+    #[serde(default)]
+    pub last_time: f64,
+}
+
+fn one() -> u32 {
+    1
 }
 
 impl CollisionEvent {
@@ -123,15 +139,21 @@ impl CollisionEvent {
                     self.impact_angle.to_degrees()
                 )
             }
-            CollisionOutcome::Bounced { restitution } => format!(
-                "{} and {} bounced, e={:.2} (impact {:.3} km/s vs escape {:.3} km/s, angle {:.0}°)",
-                self.a_name,
-                self.b_name,
-                restitution,
-                self.impact_speed / 1e3,
-                self.escape_speed / 1e3,
-                self.impact_angle.to_degrees()
-            ),
+            CollisionOutcome::Bounced { restitution } => {
+                let mut s = format!(
+                    "{} and {} bounced, e={:.2} (impact {:.3} km/s vs escape {:.3} km/s, angle {:.0}°)",
+                    self.a_name,
+                    self.b_name,
+                    restitution,
+                    self.impact_speed / 1e3,
+                    self.escape_speed / 1e3,
+                    self.impact_angle.to_degrees()
+                );
+                if self.count > 1 {
+                    s.push_str(&format!("; {} bounces in a row, the first shown", self.count));
+                }
+                s
+            }
         }
     }
 }
@@ -355,7 +377,9 @@ fn physical_merges(a: &Body, b: &Body, c: &Contact) -> bool {
     c.impact_angle.sin() <= b_crit
 }
 
-fn merge(system: &mut NBodySystem, i: usize, j: usize) -> (BodyId, BodyId) {
+/// Merge bodies `i` and `j` into the heavier one; returns the survivor's
+/// and the removed body's ids and the survivor's index afterwards.
+fn merge(system: &mut NBodySystem, i: usize, j: usize) -> (BodyId, BodyId, usize) {
     let (ia, ib) = if system.bodies()[i].mass() >= system.bodies()[j].mass() { (i, j) } else { (j, i) };
     let removed = system.remove_at(ib);
     // Removing shifts indices above `ib` down by one.
@@ -375,7 +399,51 @@ fn merge(system: &mut NBodySystem, i: usize, j: usize) -> (BodyId, BodyId) {
     } else if removed.kind == BodyKind::Star {
         survivor.kind = BodyKind::Star;
     }
-    (survivor.id(), removed.id())
+    (survivor.id(), removed.id(), ia)
+}
+
+/// Potential energy of body `idx` with every other body: the terms of the
+/// system's potential energy that involve it.
+fn potential_of(system: &NBodySystem, idx: usize) -> f64 {
+    let bodies = system.bodies();
+    let me = &bodies[idx];
+    let eps2 = system.softening * system.softening;
+    let mut u = 0.0;
+    for (k, b) in bodies.iter().enumerate() {
+        if k != idx {
+            let r2 = me.position.distance_sq(b.position) + eps2;
+            if r2 > 0.0 {
+                u -= system.g * me.mass() * b.mass() / r2.sqrt();
+            }
+        }
+    }
+    u
+}
+
+/// The part of the system's mechanical energy and orbital angular momentum
+/// (about the origin) that the listed bodies account for: their kinetic
+/// energies and angular momenta, and every potential term involving at
+/// least one of them, counted once. A collision changes nothing else, so an
+/// event's `ΔE` and `ΔL` are the change of this share, found in O(N)
+/// instead of two sums over every pair; it equals the change of the system
+/// totals to round-off.
+fn share(system: &NBodySystem, indices: &[usize]) -> (f64, Vec3) {
+    let bodies = system.bodies();
+    let eps2 = system.softening * system.softening;
+    let mut energy = 0.0;
+    let mut angular = Vec3::ZERO;
+    for (n, &i) in indices.iter().enumerate() {
+        energy += bodies[i].kinetic_energy() + potential_of(system, i);
+        angular += bodies[i].angular_momentum(Vec3::ZERO);
+        // The mutual term of two listed bodies is in both their potentials.
+        for &j in &indices[n + 1..] {
+            let r2 = bodies[i].position.distance_sq(bodies[j].position) + eps2;
+            if r2 > 0.0 {
+                energy += system.g * bodies[i].mass() * bodies[j].mass() / r2.sqrt();
+            }
+        }
+    }
+    (energy, angular)
 }
 
 /// Clearance that a bounce's positional correction leaves between the
@@ -417,9 +485,11 @@ fn bounce(system: &mut NBodySystem, i: usize, j: usize, c: &Contact, restitution
 
 /// Detect and resolve all overlaps according to `mode`. Returns the events.
 ///
-/// Energy and angular-momentum bookkeeping is done per event using the full
-/// system totals, so callers can separate the changes the collision model
-/// makes from integration error.
+/// Each event's energy and angular-momentum change is worked out from the
+/// bodies it touched (their kinetic energies, orbital angular momenta and
+/// potential terms with every other body; O(N), see `share`) and equals the
+/// change of the system totals to round-off, so callers can separate the
+/// changes the collision model makes from integration error.
 pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEvent> {
     if mode == CollisionMode::None {
         return Vec::new();
@@ -457,17 +527,17 @@ pub fn resolve_pairs(system: &mut NBodySystem, mode: CollisionMode, pairs: &[(us
                 continue; // overlapping but already separating
             }
             let (a_id, a_name, b_id, b_name) = (a.id(), a.name.clone(), b.id(), b.name.clone());
-            let e_before = system.total_energy();
-            let l_before = system.angular_momentum();
-            let outcome = if merge_it {
-                let (survivor, removed) = merge(system, i, j);
-                CollisionOutcome::Merged { survivor, removed }
+            let (e_before, l_before) = share(system, &[i, j]);
+            let (outcome, (e_after, l_after)) = if merge_it {
+                let (survivor, removed, at) = merge(system, i, j);
+                // The survivor moved to the pair's centre of mass, so its
+                // potential with every other body changed too.
+                (CollisionOutcome::Merged { survivor, removed }, share(system, &[at]))
             } else {
                 let restitution = (system.bodies()[i].restitution() * system.bodies()[j].restitution()).sqrt();
                 bounce(system, i, j, &c, restitution);
-                CollisionOutcome::Bounced { restitution }
+                (CollisionOutcome::Bounced { restitution }, share(system, &[i, j]))
             };
-            let e_after = system.total_energy();
             events.push(CollisionEvent {
                 time: system.time,
                 a: a_id,
@@ -478,8 +548,10 @@ pub fn resolve_pairs(system: &mut NBodySystem, mode: CollisionMode, pairs: &[(us
                 escape_speed: c.escape_speed,
                 impact_angle: c.impact_angle,
                 energy_change: e_after - e_before,
-                angular_momentum_change: system.angular_momentum() - l_before,
+                angular_momentum_change: l_after - l_before,
                 outcome,
+                count: 1,
+                last_time: system.time,
             });
             acted = true;
             if merge_it {
@@ -757,6 +829,39 @@ mod tests {
         // Nothing moving: no pair is closing.
         let still = vec![Vec3::ZERO; pos.len()];
         assert_eq!(scanner.time_to_contact(&pos, &still, &radius, 1.0), f64::INFINITY);
+    }
+
+    /// An event's ΔE and ΔL are found from the bodies it touched, in O(N),
+    /// and must equal the change of the system totals for a bounce and for
+    /// a merger alike, with softening on and bystanders near enough to feel
+    /// the pair move (the merger's survivor shifts to the centre of mass).
+    #[test]
+    fn event_bookkeeping_matches_the_system_totals() {
+        for mode in [CollisionMode::Bounce, CollisionMode::Merge] {
+            let mut s = NBodySystem::new(1.0);
+            s.softening = 0.05;
+            s.add(Body::uniform("A", Material::Rock, 2.0, Vec3::ZERO, Vec3::new(0.0, 0.2, 0.0)).unwrap());
+            let r = s.bodies()[0].radius();
+            s.add(Body::uniform("B", Material::Ice, 1.0, Vec3::new(1.5 * r, 0.0, 0.0), Vec3::new(-1.0, 0.1, 0.0)).unwrap());
+            s.add(Body::uniform("C", Material::Iron, 0.7, Vec3::new(3.0 * r, 2.0 * r, 0.0), Vec3::new(0.3, 0.0, 0.1)).unwrap());
+            s.add(Body::uniform("D", Material::Rock, 1.5, Vec3::new(-1.0, 0.5, 0.2), Vec3::new(0.0, -0.4, 0.0)).unwrap());
+            s.add(Body::uniform("E", Material::Ice, 0.3, Vec3::new(0.4, -1.2, 0.8), Vec3::new(0.2, 0.2, -0.3)).unwrap());
+            assert_eq!(detect_overlaps(s.bodies()), [(0, 1)]);
+            let (e0, l0) = (s.total_energy(), s.angular_momentum());
+            let ev = resolve(&mut s, mode);
+            assert_eq!(ev.len(), 1, "{mode}: {ev:?}");
+            assert_eq!(ev[0].count, 1);
+            assert_eq!(ev[0].last_time, ev[0].time);
+            let (e1, l1) = (s.total_energy(), s.angular_momentum());
+            assert!(ev[0].energy_change.abs() > 1e-3, "{mode}: {}", ev[0].energy_change);
+            assert_relative_eq!(ev[0].energy_change, e1 - e0, max_relative = 1e-9);
+            let dl = l1 - l0;
+            assert!(
+                (ev[0].angular_momentum_change - dl).norm() <= 1e-12 * l0.norm().max(l1.norm()),
+                "{mode}: {:?} vs {dl:?}",
+                ev[0].angular_momentum_change
+            );
+        }
     }
 
     #[test]

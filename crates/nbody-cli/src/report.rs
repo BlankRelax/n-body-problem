@@ -284,8 +284,7 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
         let _ = writeln!(
             out,
             "mechanical energy changed by collisions: {:+.4e} J ({} events)",
-            sim.conservation.collision_energy_change,
-            sim.collisions.len()
+            sim.conservation.collision_energy_change, sim.collision_count
         );
     }
     let dl = sim.conservation.collision_angular_momentum_change.norm();
@@ -366,7 +365,11 @@ pub fn collisions(sim: &Simulation, u: &Units) -> String {
     }
     let mut out = String::new();
     for e in &sim.collisions {
-        let _ = writeln!(out, "t = {:>14}: {}", u.time(e.time), e.describe());
+        let _ = write!(out, "t = {:>14}: {}", u.time(e.time), e.describe());
+        if e.count > 1 {
+            let _ = write!(out, " (last at t = {})", u.time(e.last_time));
+        }
+        out.push('\n');
     }
     out
 }

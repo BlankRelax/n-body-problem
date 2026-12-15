@@ -133,7 +133,9 @@ overlap is noticed at the end of a step, when the two are already inside each
 other, so the speed and angle that decide the outcome are worked back to the
 moment of contact. The energy lost in each event, and the orbital angular
 momentum a merger turns into the remnant's spin (which is not modelled), are
-booked separately, so the reported drifts are purely numerical.
+booked separately, so the reported drifts are purely numerical. A pair that
+settles into resting contact in bounce mode bounces again every step; the
+log folds those repeats into one entry with a count.
 
 **Integration.** Orbits are advanced with *symplectic* integrators (leapfrog,
 Yoshida's 4th-order scheme and the optimised PEFRL scheme), which conserve
@@ -414,7 +416,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 102 unit tests, among them:
+`cargo test --workspace` runs 104 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -441,6 +443,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   restitution; the physical regime map merges slow impacts, merges fast
   non-grazing ones and bounces fast grazing ones, flipping exactly at
   `sin θ = R_t / (R_t + R_p)`.
+* Each event's energy and angular-momentum change, found from the bodies
+  it touched, equals the change of the system totals for a bounce and a
+  merger among bystanders with softening on; two pairs resting against each
+  other in bounce mode leave two log entries whose counts add up to every
+  event.
 * **Giant impact:** Theia's grazing hit just above the escape speed bounces,
   falls back and merges, leaving one Earth-mass body with an iron core under
   a rock mantle; the tracker follows the fall-back instead of calling the
