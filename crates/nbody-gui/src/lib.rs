@@ -791,14 +791,8 @@ impl App {
                     }
                 }
                 if ui.button("Save file").clicked() {
-                    match Scenario::snapshot(
-                        &self.sim.system,
-                        self.sim.config(),
-                        &self.unit_spec,
-                        &self.scenario_name,
-                        &self.scenario.description,
-                    )
-                    .and_then(|s| s.save(&self.file_path))
+                    match Scenario::snapshot(&self.sim.system, self.sim.config(), &self.unit_spec, &self.scenario_name, &self.scenario)
+                        .and_then(|s| s.save(&self.file_path))
                     {
                         Ok(()) => self.log_line(format!("saved {}", self.file_path)),
                         Err(e) => self.error = Some(e.to_string()),

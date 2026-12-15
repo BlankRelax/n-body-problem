@@ -80,8 +80,9 @@ pub struct Shell {
     pub sim: Simulation,
     pub units: Units,
     pub name: String,
-    /// The loaded scenario's description, carried into `save`d files.
-    pub description: String,
+    /// The scenario the shell was loaded from; its description, duration,
+    /// `[projectile]` and `[view]` are carried into `save`d files.
+    pub scenario: Scenario,
     pub projectile: Option<ProjectileSpec>,
     pub projectile_max_time: Option<f64>,
     /// The fixed step was chosen from the shortest dynamical time rather
@@ -205,13 +206,13 @@ pub fn parse_range(s: &str, log: bool) -> Result<Vec<f64>> {
 }
 
 impl Shell {
-    pub fn from_built(built: Built, name: String, description: String) -> Result<Shell> {
+    pub fn from_built(built: Built, name: String, scenario: Scenario) -> Result<Shell> {
         let units = Units::new(built.unit_spec.clone())?;
         Ok(Shell {
             sim: Simulation::new(built.system, built.config),
             units,
             name,
-            description,
+            scenario,
             projectile: built.projectile,
             projectile_max_time: built.projectile_max_time,
             auto_dt: built.auto_dt,
@@ -549,7 +550,7 @@ impl Shell {
             }
             "save" => {
                 let path = args.first().ok_or_else(|| anyhow!("save <file.toml>"))?;
-                let sc = Scenario::snapshot(&self.sim.system, self.sim.config(), &self.units.spec, &self.name, &self.description)?;
+                let sc = Scenario::snapshot(&self.sim.system, self.sim.config(), &self.units.spec, &self.name, &self.scenario)?;
                 sc.save(path)?;
                 println!("saved {} bodies to {path}", self.sim.system.len());
             }
@@ -558,7 +559,7 @@ impl Shell {
                 let sc = Self::load_scenario(arg)?;
                 let name = if sc.name.is_empty() { arg.to_string() } else { sc.name.clone() };
                 let built = sc.build()?;
-                *self = Shell::from_built(built, name, sc.description)?;
+                *self = Shell::from_built(built, name, sc)?;
                 print!("{}", report::body_table(&self.sim.system, &self.units));
             }
             "units" => {
@@ -803,7 +804,7 @@ mod tests {
 
     fn shell(preset: &str) -> Shell {
         let sc = presets::preset(preset).expect("preset");
-        let mut shell = Shell::from_built(sc.build().expect("builds"), sc.name.clone(), sc.description.clone()).expect("units");
+        let mut shell = Shell::from_built(sc.build().expect("builds"), sc.name.clone(), sc).expect("units");
         shell.quiet = true;
         shell
     }
@@ -939,7 +940,7 @@ mod tests {
         assert!(sh.execute("projectile name=Rogue").unwrap());
         let names: Vec<&str> = sh.sim.system.bodies().iter().map(|b| b.name.as_str()).collect();
         assert!(["Rogue", "Rogue 2", "Rogue 3"].iter().all(|n| names.contains(n)), "{names:?}");
-        let snap = Scenario::snapshot(&sh.sim.system, sh.sim.config(), &sh.units.spec, &sh.name, &sh.description).unwrap();
+        let snap = Scenario::snapshot(&sh.sim.system, sh.sim.config(), &sh.units.spec, &sh.name, &sh.scenario).unwrap();
         let again = Scenario::from_toml(&snap.to_toml().unwrap()).unwrap().build().unwrap();
         assert_eq!(again.system.len(), sh.sim.system.len());
     }
@@ -950,7 +951,7 @@ mod tests {
     fn an_empty_shell_picks_its_step_from_the_bodies_added() {
         use nbody_core::units::YEAR;
         let sc = Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() };
-        let mut sh = Shell::from_built(sc.build().unwrap(), "empty".into(), String::new()).unwrap();
+        let mut sh = Shell::from_built(sc.build().unwrap(), "empty".into(), sc).unwrap();
         sh.quiet = true;
         let dt = |sh: &Shell| sh.sim.config().timestep.nominal_dt();
         assert!(sh.auto_dt);

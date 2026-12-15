@@ -318,7 +318,9 @@ max_time = 30.0
 `nbody preset <name> -o file.toml` writes any preset out as a starting point;
 the `scenarios/` directory holds all of them. `nbody run ... --save` and the
 shell's `save` command snapshot a live system with explicit states and
-layers; the saved file keeps the loaded scenario's description.
+layers; the saved file keeps the loaded scenario's description, suggested
+`duration`, `[projectile]` and `[view]` (converted if the shell's `units`
+were changed), so it runs and launches as the original did.
 
 ---
 
@@ -529,6 +531,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   property; a misspelt key in any table (`v_inf`, `intergrator`,
   `[simulaton]`, `eccentricity` in an orbit) is refused by name when it is
   parsed, and every file in `scenarios/` loads and builds under that rule.
+* **Saved snapshots** rebuild to the same bodies and keep the source
+  scenario's duration, `[projectile]` and `[view]`, converted with the
+  bodies when they are saved in other units (a 2 au/year projectile in
+  km/day), so `nbody run` and `nbody projectile` work on a `--save`d file.
 * **Projectile energy** is the two-body relative energy: a projectile half
   as massive as its target starts with ε = ½ v∞² exactly, the energy of the
   elements the tracker reports.

@@ -469,15 +469,19 @@ impl Scenario {
 
     /// Snapshot a live system as a scenario with explicit states and layers.
     ///
-    /// `description` is carried through as the saved scenario's description
-    /// (pass the loaded scenario's, so a saved preset keeps its explanatory
-    /// text); when it is empty the snapshot is described by its clock time.
+    /// `source` is the scenario the system was loaded from: its description,
+    /// suggested `duration`, `[projectile]` and `[view]` are carried into the
+    /// snapshot (converted when `unit_spec` differs from the source's units),
+    /// so a saved preset keeps its explanatory text and `nbody run` and
+    /// `nbody projectile` work on the saved file as they did on the original.
+    /// A source without a description is described by the clock time of the
+    /// snapshot.
     pub fn snapshot(
         system: &NBodySystem,
         config: &SimulationConfig,
         unit_spec: &UnitSpec,
         name: &str,
-        description: &str,
+        source: &Scenario,
     ) -> Result<Scenario, ScenarioError> {
         let u = unit_spec.resolve()?;
         let bodies = system
@@ -509,9 +513,32 @@ impl Scenario {
         };
         let g_units = system.g * u.mass * u.time * u.time / u.length.powi(3);
         let g = if (system.g / G_SI - 1.0).abs() > 1e-9 { Some(g_units) } else { None };
+        // The source's own quantities are in its units; the factors are
+        // exactly 1 when the snapshot is written in the same ones.
+        let s = source.units.resolve()?;
+        let (length, mass, time) = (s.length / u.length, s.mass / u.mass, s.time / u.time);
+        let projectile = source.projectile.as_ref().map(|p| ProjectileFileSpec {
+            name: p.name.clone(),
+            mass: p.mass.map(|m| m * mass),
+            radius: p.radius.map(|r| r * length),
+            material: p.material.clone(),
+            core: p.core.clone(),
+            layers: p.layers.iter().map(|l| LayerSpec { outer_radius: l.outer_radius * length, material: l.material.clone() }).collect(),
+            v_infinity: p.v_infinity * length / time,
+            impact_parameter: p.impact_parameter * length,
+            direction: p.direction,
+            offset_direction: p.offset_direction,
+            start_distance: p.start_distance.map(|d| d * length),
+            max_time: p.max_time.map(|t| t * time),
+        });
+        let view = ViewSpec { trail_span: source.view.trail_span.map(|t| t * time), ..source.view.clone() };
         Ok(Scenario {
             name: name.to_string(),
-            description: if description.is_empty() { format!("snapshot at t = {} s", system.time) } else { description.to_string() },
+            description: if source.description.is_empty() {
+                format!("snapshot at t = {} {}", system.time / u.time, unit_spec.time)
+            } else {
+                source.description.clone()
+            },
             units: unit_spec.clone(),
             simulation: SimulationSpec {
                 integrator: config.integrator,
@@ -522,12 +549,12 @@ impl Scenario {
                 force,
                 theta,
                 g,
-                duration: None,
+                duration: source.simulation.duration.map(|d| d * time),
                 barycentric: false,
             },
             bodies,
-            projectile: None,
-            view: ViewSpec::default(),
+            projectile,
+            view,
         })
     }
 }
@@ -596,35 +623,81 @@ max_time = 20
         assert!(built.system.momentum().norm() < 1e-3 * M_SUN);
     }
 
+    /// The sample with the tables a snapshot used to drop: a suggested
+    /// duration and viewer hints (it has a `[projectile]` already).
+    fn sample_with_duration_and_view() -> Scenario {
+        let mut sc = Scenario::from_toml(SAMPLE).unwrap();
+        sc.simulation.duration = Some(12.0);
+        sc.view =
+            ViewSpec { lagrange_points: Some(["Sun".into(), "Earth".into()]), corotating: true, trail_span: Some(1.5), tilt: Some(20.0) };
+        sc
+    }
+
+    /// A snapshot rebuilds to the same bodies, and keeps the duration, the
+    /// `[projectile]` and the `[view]` of the scenario it came from, so
+    /// `nbody run` and `nbody projectile` work on the saved file.
     #[test]
     fn snapshot_round_trip_preserves_state() {
-        let sc = Scenario::from_toml(SAMPLE).unwrap();
+        let sc = sample_with_duration_and_view();
         let built = sc.build().unwrap();
-        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc.description).unwrap();
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc).unwrap();
         let text = snap.to_toml().unwrap();
-        let again = Scenario::from_toml(&text).unwrap().build().unwrap();
+        let saved = Scenario::from_toml(&text).unwrap();
+        assert_eq!(saved.simulation.duration, Some(12.0));
+        assert_eq!(saved.projectile, sc.projectile);
+        assert_eq!(saved.view, sc.view);
+        let again = saved.build().unwrap();
         for (a, b) in built.system.bodies().iter().zip(again.system.bodies()) {
             assert_eq!(a.name, b.name);
             assert!((a.position - b.position).norm() < 1e-6 * AU);
             assert!((a.velocity - b.velocity).norm() < 1e-9 * AU / YEAR);
             assert_relative_eq!(a.mass(), b.mass(), max_relative = 1e-9);
         }
+        assert_eq!(again.duration, built.duration);
+        assert_eq!(again.projectile_max_time, built.projectile_max_time);
+        let (p, q) = (built.projectile.unwrap(), again.projectile.unwrap());
+        assert_eq!((p.v_infinity, p.impact_parameter, p.structure.layers()), (q.v_infinity, q.impact_parameter, q.structure.layers()));
+    }
+
+    /// Saved in other units than the source's, the carried tables are
+    /// converted with the bodies: the same physics in different numbers.
+    #[test]
+    fn snapshot_converts_the_carried_tables_to_its_units() {
+        let sc = sample_with_duration_and_view();
+        let built = sc.build().unwrap();
+        let units = UnitSpec::new("km", "earth", "day");
+        let snap = Scenario::snapshot(&built.system, &built.config, &units, "snap", &sc).unwrap();
+        let p = snap.projectile.as_ref().unwrap();
+        assert_relative_eq!(p.v_infinity, 2.0 * AU / YEAR / (KILOMETRE / DAY), max_relative = 1e-12);
+        assert_relative_eq!(p.impact_parameter, 0.5 * AU / KILOMETRE, max_relative = 1e-12);
+        assert_relative_eq!(p.mass.unwrap(), 1.0e-6 * M_SUN / M_EARTH, max_relative = 1e-12);
+        assert_relative_eq!(p.max_time.unwrap(), 20.0 * YEAR / DAY, max_relative = 1e-12);
+        assert_relative_eq!(snap.simulation.duration.unwrap(), 12.0 * YEAR / DAY, max_relative = 1e-12);
+        assert_relative_eq!(snap.view.trail_span.unwrap(), 1.5 * YEAR / DAY, max_relative = 1e-12);
+        assert_eq!(snap.view.lagrange_points, sc.view.lagrange_points);
+        let again = Scenario::from_toml(&snap.to_toml().unwrap()).unwrap().build().unwrap();
+        assert_relative_eq!(again.duration.unwrap(), built.duration.unwrap(), max_relative = 1e-12);
+        let (p, q) = (built.projectile.unwrap(), again.projectile.unwrap());
+        assert_relative_eq!(p.v_infinity, q.v_infinity, max_relative = 1e-12);
+        assert_relative_eq!(p.structure.mass(), q.structure.mass(), max_relative = 1e-12);
     }
 
     /// A saved scenario keeps the explanatory text of the one it was loaded
-    /// from; only a scenario without one is described by its clock time.
+    /// from; only a scenario without one is described by its clock time, in
+    /// the scenario's own time unit.
     #[test]
     fn snapshot_keeps_the_scenario_description() {
         let mut sc = Scenario::from_toml(SAMPLE).unwrap();
         sc.description = "What to look for: the Earth comes back to where it started.".to_string();
         let mut built = sc.build().unwrap();
-        built.system.time = 3.0;
-        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc.description).unwrap();
+        built.system.time = 3.0 * YEAR;
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc).unwrap();
         assert_eq!(snap.description, sc.description);
         let again = Scenario::from_toml(&snap.to_toml().unwrap()).unwrap();
         assert_eq!(again.description, sc.description);
-        let bare = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", "").unwrap();
-        assert_eq!(bare.description, "snapshot at t = 3 s");
+        let unnamed = Scenario { description: String::new(), ..sc.clone() };
+        let bare = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &unnamed).unwrap();
+        assert_eq!(bare.description, "snapshot at t = 3 year");
     }
 
     #[test]

@@ -219,17 +219,18 @@ fn run() -> Result<()> {
                     (Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() }, "empty system".to_string())
                 }
             };
-            let mut shell = Shell::from_built(sc.build()?, name, sc.description.clone())?;
+            let built = sc.build()?;
+            let mut shell = Shell::from_built(built, name, sc)?;
             shell.run()
         }
     }
 }
 
-fn open(scenario: &str) -> Result<(Shell, Scenario)> {
+fn open(scenario: &str) -> Result<Shell> {
     let sc = Shell::load_scenario(scenario)?;
     let name = if sc.name.is_empty() { scenario.to_string() } else { sc.name.clone() };
-    let shell = Shell::from_built(sc.build()?, name, sc.description.clone())?;
-    Ok((shell, sc))
+    let built = sc.build()?;
+    Shell::from_built(built, name, sc)
 }
 
 struct CsvWriter {
@@ -265,7 +266,7 @@ fn cmd_run(
     samples: usize,
     save: Option<PathBuf>,
 ) -> Result<()> {
-    let (mut shell, sc) = open(scenario)?;
+    let mut shell = open(scenario)?;
     let u = shell.units.clone();
     if let Some(dt) = dt {
         let policy = TimestepPolicy::Fixed { dt: dt * u.sys.time };
@@ -280,12 +281,12 @@ fn cmd_run(
     }
     let duration = duration
         .map(|d| d * u.sys.time)
-        .or_else(|| sc.simulation.duration.map(|d| d * u.sys.time))
+        .or_else(|| shell.scenario.simulation.duration.map(|d| d * u.sys.time))
         .ok_or_else(|| anyhow!("give --duration (the scenario has none)"))?;
 
     println!("== {} ==", shell.name);
-    if !sc.description.is_empty() {
-        println!("{}", sc.description);
+    if !shell.scenario.description.is_empty() {
+        println!("{}", shell.scenario.description);
     }
     print!("{}", report::body_table(&shell.sim.system, &u));
     print!("{}", report::status(&mut shell.sim, &u));
@@ -315,7 +316,7 @@ fn cmd_run(
     print!("{}", report::collisions(&shell.sim, &u));
     print!("{}", report::elements_table(&shell.sim.system, None, &u));
     if let Some(path) = save {
-        Scenario::snapshot(&shell.sim.system, shell.sim.config(), &u.spec, &shell.name, &shell.description)?.save(&path)?;
+        Scenario::snapshot(&shell.sim.system, shell.sim.config(), &u.spec, &shell.name, &shell.scenario)?.save(&path)?;
         println!("saved final state to {}", path.display());
     }
     Ok(())
@@ -328,14 +329,14 @@ fn cmd_projectile(
     output: Option<PathBuf>,
     samples: usize,
 ) -> Result<()> {
-    let (mut shell, sc) = open(scenario)?;
+    let mut shell = open(scenario)?;
     let u = shell.units.clone();
     let spec = shell.projectile_from_args(&kv)?;
     let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
 
     println!("== {} ==", shell.name);
-    if !sc.description.is_empty() {
-        println!("{}", sc.description);
+    if !shell.scenario.description.is_empty() {
+        println!("{}", shell.scenario.description);
     }
     let m_total = shell.sim.system.total_mass();
     let mu = shell.sim.system.g * (m_total + spec.structure.mass());
@@ -418,7 +419,7 @@ fn cmd_sweep(
     kv: HashMap<String, String>,
     json: Option<PathBuf>,
 ) -> Result<()> {
-    let (shell, _) = open(scenario)?;
+    let shell = open(scenario)?;
     let u = shell.units.clone();
     let template = shell.projectile_template(&kv)?;
     let bs: Vec<f64> = repl::parse_range(b, log_b)?.into_iter().map(|x| x * u.sys.length).collect();
@@ -457,11 +458,11 @@ fn cmd_preset(name: Option<String>, output: Option<PathBuf>) -> Result<()> {
 }
 
 fn cmd_info(scenario: &str) -> Result<()> {
-    let (mut shell, sc) = open(scenario)?;
+    let mut shell = open(scenario)?;
     let u = shell.units.clone();
     println!("== {} ==", shell.name);
-    if !sc.description.is_empty() {
-        println!("{}", sc.description);
+    if !shell.scenario.description.is_empty() {
+        println!("{}", shell.scenario.description);
     }
     println!("units: {}", u.sys);
     print!("{}", report::body_table(&shell.sim.system, &u));
