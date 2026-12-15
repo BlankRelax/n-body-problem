@@ -129,8 +129,9 @@ with the materials' coefficients of restitution), or decides *physically*
 using the regime map of Leinhardt & Stewart (2012): slower than the mutual
 escape speed they cannot separate again and merge; faster, they merge if the
 hit is head-on and bounce off each other (hit-and-run) if it is grazing. The
-energy lost in each event is booked separately, so the reported energy drift
-is purely numerical.
+energy lost in each event, and the orbital angular momentum a merger turns
+into the remnant's spin (which is not modelled), are booked separately, so
+the reported drifts are purely numerical.
 
 **Integration.** Orbits are advanced with *symplectic* integrators (leapfrog,
 Yoshida's 4th-order scheme and the optimised PEFRL scheme), which conserve
@@ -408,7 +409,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 79 unit tests, among them:
+`cargo test --workspace` runs 84 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -434,11 +435,17 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   grazing ones.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
+* **Sweep percentages** weight each sampled `b` by its annulus within the
+  swept range, whichever way round the range is given.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
 * **Adaptive steps always advance the clock**, even in a head-on fall with
   no lower bound on Δt, and inverted or non-positive step settings are
-  rejected with an error rather than a panic.
+  rejected with an error rather than a panic. After `G` or the softening
+  changes, every integrator steps exactly as a fresh run would.
+* **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
+  it was.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
-  adaptive steps, and merely selecting a body does not mark the system as
-  edited (which would discard the integrator's force cache every frame).
+  adaptive steps, merely selecting a body does not mark the system as
+  edited (which would discard the integrator's force cache every frame), and
+  trails hidden while running come back without a chord to their old end.
