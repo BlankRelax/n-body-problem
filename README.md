@@ -414,7 +414,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 91 unit tests, among them:
+`cargo test --workspace` runs 92 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -436,8 +436,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   energy by exactly `−½μv² + G m₁m₂/d` and the orbital angular momentum by
   `−μ r × v` (booked, like the energy, so an off-centre merger leaves no
   angular-momentum drift); bounce conserves momentum with the prescribed
-  restitution; the physical regime map merges slow impacts and bounces fast
-  grazing ones.
+  restitution; the physical regime map merges slow impacts, merges fast
+  non-grazing ones and bounces fast grazing ones, flipping exactly at
+  `sin θ = R_t / (R_t + R_p)`.
 * **No tunnelling:** a pair fired head-on at twenty times its escape speed
   merges exactly once, whether the step is fixed at ten contact separations
   or adaptive with η = 1; the impact speed and angle an event reports are

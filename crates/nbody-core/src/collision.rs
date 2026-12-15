@@ -435,6 +435,51 @@ mod tests {
         assert!(ev[0].impact_angle > 1.4);
     }
 
+    /// Relative velocity of B, placed at `(d, 0, 0)` from A with the pair
+    /// overlapping (`d < D`), that `contact()` backs out to the contact speed
+    /// `v_c` and a contact angle with `sin θ_c = sin_theta`: the inverse of
+    /// the energy and angular-momentum relations, so that a pair can be put
+    /// exactly on a regime boundary.
+    fn overlapped_velocity(g: f64, m: f64, d: f64, big_d: f64, v_c: f64, sin_theta: f64) -> Vec3 {
+        let v_sq = v_c * v_c + 2.0 * g * m * (1.0 / d - 1.0 / big_d);
+        let v_t = big_d * v_c * sin_theta / d; // h = D v_c sin θ_c = d v_t
+        Vec3::new(-(v_sq - v_t * v_t).sqrt(), v_t, 0.0)
+    }
+
+    /// The third branch of the Physical regime map: faster than escape but
+    /// not grazing merges (no disruption is modelled), and the decision flips
+    /// at `sin θ = R_target / (R_target + R_projectile)`.
+    #[test]
+    fn physical_mode_merges_fast_non_grazing_hits_and_flips_at_b_crit() {
+        let a = Body::uniform("A", Material::Iron, 2.0, Vec3::ZERO, Vec3::ZERO).unwrap();
+        let rb = Body::uniform("B", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+        let big_d = a.radius() + rb;
+        let d = 0.99 * big_d;
+        let b_crit = a.radius() / big_d; // A is the larger body
+        let v_esc = (2.0 * 3.0 / big_d).sqrt();
+        let run = |v_rel: Vec3| {
+            let mut s = NBodySystem::new(1.0);
+            s.add(a.clone());
+            s.add(Body::uniform("B", Material::Iron, 1.0, Vec3::new(d, 0.0, 0.0), v_rel).unwrap());
+            let mut ev = resolve(&mut s, CollisionMode::Physical);
+            assert_eq!(ev.len(), 1);
+            ev.remove(0)
+        };
+        // Head-on at twenty escape speeds.
+        let ev = run(Vec3::new(-20.0 * v_esc, 0.0, 0.0));
+        assert!(matches!(ev.outcome, CollisionOutcome::Merged { .. }), "{ev:?}");
+        assert!(ev.impact_speed > ev.escape_speed);
+        assert!(ev.impact_angle < 0.05);
+        // Either side of the grazing boundary at the same speed, the state
+        // built so that the backed-out contact angle is exactly b_crit ± 1e-3.
+        for (delta, merges) in [(-1e-3, true), (1e-3, false)] {
+            let ev = run(overlapped_velocity(1.0, 3.0, d, big_d, 20.0 * v_esc, b_crit + delta));
+            assert_relative_eq!(ev.impact_angle.sin(), b_crit + delta, max_relative = 1e-9);
+            assert_relative_eq!(ev.impact_speed, 20.0 * v_esc, max_relative = 1e-9);
+            assert_eq!(matches!(ev.outcome, CollisionOutcome::Merged { .. }), merges, "{ev:?}");
+        }
+    }
+
     /// Overlaps are found after the step, with the centres already inside
     /// the contact separation D. The reported speed and angle must be those
     /// at contact, backed out through the pair's conserved energy and
