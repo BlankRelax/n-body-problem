@@ -418,7 +418,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 107 unit tests, among them:
+`cargo test --workspace` runs 108 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -490,5 +490,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
-  edited (which would discard the integrator's force cache every frame), and
-  trails hidden while running come back without a chord to their old end.
+  edited (which would discard the integrator's force cache every frame),
+  trails hidden while running come back without a chord to their old end,
+  and the once-per-frame diagnostics follow the clock of an emptied system.

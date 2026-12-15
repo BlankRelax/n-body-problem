@@ -261,10 +261,12 @@ pub struct App {
     file_path: String,
     energy_history: VecDeque<f32>,
     /// The diagnostics of the simulation as it stands, with the step count,
-    /// system generation, `G` and softening they were computed for: the
-    /// O(N²) potential is taken once per frame while running and not at all
-    /// while paused, however many panels read it.
-    last_diag: Option<((u64, u64, f64, f64), Diagnostics)>,
+    /// system generation, clock, `G` and softening they were computed for:
+    /// the O(N²) potential is taken once per frame while running and not at
+    /// all while paused, however many panels read it. The clock is in the
+    /// key because an emptied system advances its time without taking a
+    /// step.
+    last_diag: Option<((u64, u64, f64, f64, f64), Diagnostics)>,
     log: VecDeque<String>,
     error: Option<String>,
 
@@ -528,7 +530,8 @@ impl App {
     /// `Simulation::diagnostics`, recomputed only when a step, an edit or a
     /// change of the force law has moved the system on since the last call.
     fn diagnostics(&mut self) -> Diagnostics {
-        let key = (self.sim.steps, self.sim.system.generation(), self.sim.system.g, self.sim.system.softening);
+        let s = &self.sim.system;
+        let key = (self.sim.steps, s.generation(), s.time, s.g, s.softening);
         match self.last_diag {
             Some((k, d)) if k == key => d,
             _ => {
@@ -2192,6 +2195,26 @@ mod tests {
             });
             assert_eq!(app.sim.system.generation(), before);
         }
+    }
+
+    /// The cached diagnostics must follow the clock even when nothing else
+    /// moves: an emptied system still advances its time each frame without
+    /// taking a step or changing generation, and the bottom panel shows the
+    /// time the diagnostics carry.
+    #[test]
+    fn cached_diagnostics_follow_the_clock_of_an_empty_system() {
+        let mut app = App::new();
+        let frame = 1.0 / 60.0;
+        app.advance_frame(frame);
+        app.sim.system.clear();
+        app.sim.reset_baseline();
+        for _ in 0..3 {
+            app.advance_frame(frame);
+            let d = app.diagnostics();
+            assert_eq!(d.bodies, 0);
+            assert_eq!(d.time, app.sim.system.time);
+        }
+        assert!(app.sim.system.time > 0.0);
     }
 
     /// Trails hidden while the simulation runs and then shown again must not
