@@ -101,9 +101,9 @@ code sums exactly by default. A Barnes–Hut tree can approximate the sum
 instead; it pays off from roughly a thousand bodies upward (on one thread
 it draws level with direct summation between `N` = 1000 and 2000 and is
 twice as fast at 4000, three times at 8000, with θ = 0.5; the CLI's
-multi-threaded traversal brings the crossover down to about 500), so the
-`plummer` and `galaxy-collision` presets, with 200–250 bodies, use it as a
-demonstration rather than for speed.
+multi-threaded traversal brings the crossover down to about 500 on four
+cores), so the `plummer` and `galaxy-collision` presets, with 200–250
+bodies, use it as a demonstration rather than for speed.
 
 **Bodies are layered spheres.** Each body is a stack of concentric shells,
 each made of one material (iron, rock, ice, water, gas, stellar plasma,
@@ -400,7 +400,7 @@ crates/nbody-gui/src
 ```
 
 The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
-`rand` and `thiserror`.
+`rand` and `thiserror`, plus `rayon` behind its optional `parallel` feature.
 
 ---
 
@@ -414,9 +414,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   would shatter both bodies.
 * Mergers assume complete differentiation (densest material innermost).
 * The Barnes–Hut tree uses monopoles only and is rebuilt every evaluation.
-  The CLI traverses it on every core from 256 bodies up (nbody-core's
-  `parallel` cargo feature, which the web build does not enable); the tree
-  build, the direct kernel and the GUI are single-threaded.
+  Native builds with nbody-core's `parallel` cargo feature traverse it on
+  every core from 256 bodies up: the CLI enables the feature, and a
+  workspace build (`cargo build --release`) gives it to `nbody-desktop` as
+  well; the web build never has it. The tree build, the direct kernel and
+  the web GUI are single-threaded.
 * Adaptive stepping is global (one Δt for all bodies) and breaks exact
   symplecticity; use it for few-body encounters, not for long cluster runs.
 * The GUI runs the integration on the UI thread and caps the work per frame,
