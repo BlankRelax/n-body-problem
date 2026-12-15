@@ -345,8 +345,9 @@ save my_system.toml
   (log slider: how much simulated time each frame buys; steps are always
   whole ones, the odd fraction carried into the next frame, so a fixed-step
   run in the GUI is the same sequence of steps as `nbody run` with that dt);
-  integrator; collision mode; time step or adaptive stepping; barycentre;
-  fit view; labels; trails and the simulated time they span (each trail
+  integrator; collision mode; time step or adaptive stepping; barycentre
+  (the view, the trails and a launch point move with the bodies, so nothing
+  jumps); fit view; labels; trails and the simulated time they span (each trail
   holds up to 2500 points; from sixty bodies upward they share a budget of
   150,000, never falling below 64 each, so a 200-body cluster's trails cover
   the same span with 750 points each; on screen, points closer than half a
@@ -366,7 +367,9 @@ save my_system.toml
   section picks the primary–secondary pair, reports the mass ratio and
   Routh stability, and toggles the overlay and the co-rotating frame (in
   which trails are drawn too, so Trojans trace tadpoles and horseshoe
-  orbits look like horseshoes).
+  orbits look like horseshoes). On a phone-width screen the side panels
+  stack a vector's three components and scroll sideways to any row that
+  still will not fit.
 * **Right panel:** projectile mode. Either an arrival from infinity (set
   `v∞`, `b`, mass, material, approach direction and which side of the
   system to pass on; the two-body periapsis and deflection are predicted
@@ -442,7 +445,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 118 unit tests, among them:
+`cargo test --workspace` runs 120 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -527,4 +530,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   than it stores, a name typed for a body is kept when the selection moves
   on, choosing the pair's secondary as Lagrange primary swaps the two, the
   Step button logs the merger it steps into and records the energy error,
-  and mass units read as names.
+  mass units read as names, the Barycentre button carries the trails, the
+  view's centre and the launch point along with the bodies, and a wheel
+  fling of any size leaves the zoom positive.

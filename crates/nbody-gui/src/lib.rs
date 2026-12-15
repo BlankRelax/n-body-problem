@@ -1,7 +1,7 @@
 //! `nbody-gui`: an interactive front-end for the N-body simulator.
 //!
 //! The same [`App`] runs in a desktop window (`run_native`, used by the
-//! `nbody-gui` binary) and, compiled to `wasm32-unknown-unknown`, inside a
+//! `nbody-desktop` binary) and, compiled to `wasm32-unknown-unknown`, inside a
 //! web page (`start` and `stop`, exported through wasm-bindgen; see
 //! `scripts/build.mjs`).
 //!
@@ -51,6 +51,24 @@ fn drag(ui: &mut egui::Ui, v: &mut f64, min_speed: f64) -> egui::Response {
     ui.add(egui::DragValue::new(v).speed(speed))
 }
 
+/// Drag values for the three components of a vector: side by side, or one
+/// under the other where the panel is too narrow for the row. True if any
+/// of them changed.
+fn vec3_drags(ui: &mut egui::Ui, v: &mut [f64; 3], min_speed: f64) -> bool {
+    let mut changed = false;
+    let mut drags = |ui: &mut egui::Ui| {
+        for c in v.iter_mut() {
+            changed |= drag(ui, c, min_speed).changed();
+        }
+    };
+    if ui.available_width() < VEC3_ROW_WIDTH {
+        ui.vertical(|ui| drags(ui));
+    } else {
+        ui.horizontal(|ui| drags(ui));
+    }
+    changed
+}
+
 fn c32(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -68,6 +86,14 @@ const TRAIL_LEN_MIN: usize = 64;
 /// Consecutive trail points closer than this on screen (in points) are drawn
 /// as one: the segment they would add is shorter than the stroke is wide.
 const TRAIL_MIN_STEP: f32 = 0.5;
+/// Bounds on the zoom, in pixels per metre, far beyond any scenario's scale
+/// either way: the view can neither collapse to a point nor turn inside out,
+/// however hard the wheel is spun.
+const SCALE_MIN: f64 = 1e-30;
+const SCALE_MAX: f64 = 1e12;
+/// A row of three component drags needs about this much room, in points;
+/// a narrower panel stacks them.
+const VEC3_ROW_WIDTH: f32 = 200.0;
 
 /// Compact number formatting for labels.
 fn sig(x: f64) -> String {
@@ -674,6 +700,28 @@ impl App {
         }
     }
 
+    /// The Barycentre button: put the centre of mass at rest at the origin,
+    /// and move what the app keeps in world coordinates (the view's centre,
+    /// the trails, a launch point) by the same amount, so the picture stays
+    /// put and no trail gets a chord from where its body was to where it
+    /// now is.
+    fn move_to_barycentre(&mut self) {
+        let r = self.sim.system.center_of_mass();
+        self.sim.system.move_to_barycentre();
+        self.sim.reset_baseline();
+        self.view.center -= r;
+        if let Some(spawn) = &mut self.spawn {
+            *spawn -= r;
+        }
+        // Trails in a co-rotating frame are measured from the pair's own
+        // barycentre, which moved with everything else.
+        if self.trail_frame.is_none() {
+            for p in self.trails.values_mut().flatten() {
+                *p -= r;
+            }
+        }
+    }
+
     fn apply_timestep(&mut self) {
         let policy = if self.adaptive {
             let dt_max = self.fixed_dt * self.units.time;
@@ -802,9 +850,12 @@ impl App {
                 self.apply_timestep();
             }
             ui.separator();
-            if ui.button("Barycentre").clicked() {
-                self.sim.system.move_to_barycentre();
-                self.sim.reset_baseline();
+            if ui
+                .button("Barycentre")
+                .on_hover_text("put the centre of mass at rest at the origin; the view and trails move with it")
+                .clicked()
+            {
+                self.move_to_barycentre();
             }
             if ui.button("Fit view (F)").clicked() {
                 self.fit_view();
@@ -951,7 +1002,7 @@ impl App {
 
     fn lagrange_ui(&mut self, ui: &mut egui::Ui) {
         ui.small("The five points where a small body keeps station with a pair of bodies on a circular orbit. L4 and L5 are stable when the secondary carries under 3.85% of the pair's mass; L1-L3 are saddle points.");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("primary");
             let mut p = self.lagrange_primary;
             self.body_combo(ui, "lag_primary", &mut p, None, false);
@@ -989,7 +1040,7 @@ impl App {
             if let Some(id) = self.selected {
                 if id != p.id() && id != s.id() {
                     let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_default();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(format!("park {name} at"));
                         for k in 0..5 {
                             if ui.small_button(format!("L{}", k + 1)).clicked() {
@@ -1068,18 +1119,10 @@ impl App {
             }
             ui.end_row();
             ui.label(format!("position [{}]", self.unit_spec.length));
-            ui.horizontal(|ui| {
-                for p in &mut pos {
-                    pos_changed |= drag(ui, p, 1e-6).changed();
-                }
-            });
+            pos_changed = vec3_drags(ui, &mut pos, 1e-6);
             ui.end_row();
             ui.label(format!("velocity [{}/{}]", self.unit_spec.length, self.unit_spec.time));
-            ui.horizontal(|ui| {
-                for v in &mut vel {
-                    vel_changed |= drag(ui, v, 1e-6).changed();
-                }
-            });
+            vel_changed = vec3_drags(ui, &mut vel, 1e-6);
             ui.end_row();
         });
         if rename && self.commit_rename() {
@@ -1165,7 +1208,7 @@ impl App {
                 }
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("orbit around");
             let mut target = self.orbit_target;
             self.body_combo(ui, "orbit_target", &mut target, Some(id), true);
@@ -1189,7 +1232,7 @@ impl App {
         });
         if let Some((p, s)) = self.lagrange_pair().map(|(p, s)| (p.id(), s.id())) {
             if id != p && id != s {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("park at");
                     for k in 0..5 {
                         if ui
@@ -1277,18 +1320,10 @@ impl App {
                 ui.end_row();
             } else {
                 ui.label(format!("position [{}]", self.unit_spec.length));
-                ui.horizontal(|ui| {
-                    for p in &mut self.new_pos {
-                        drag(ui, p, 1e-6);
-                    }
-                });
+                vec3_drags(ui, &mut self.new_pos, 1e-6);
                 ui.end_row();
                 ui.label("velocity");
-                ui.horizontal(|ui| {
-                    for v in &mut self.new_vel {
-                        drag(ui, v, 1e-6);
-                    }
-                });
+                vec3_drags(ui, &mut self.new_vel, 1e-6);
                 ui.end_row();
             }
         });
@@ -1831,12 +1866,17 @@ impl App {
         }
         if response.hovered() {
             let (scroll, zoom) = ui.ctx().input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-            let factor = zoom as f64 * (1.0 + scroll as f64 * 0.002);
+            // Exponential in the scroll, so a wheel or trackpad fling of any
+            // size zooms by a positive factor and the same distance back
+            // undoes it; the pinch factor is positive already.
+            let factor = zoom as f64 * (scroll as f64 * 0.002).exp();
             if factor != 1.0 {
                 if let Some(mouse) = response.hover_pos() {
                     // Zoom about the cursor: keep the world point under the mouse fixed.
                     let before = Vec2::new(mouse.x - rect.center().x, mouse.y - rect.center().y);
-                    self.view.scale *= factor;
+                    let scale = (self.view.scale * factor).clamp(SCALE_MIN, SCALE_MAX);
+                    let factor = scale / self.view.scale;
+                    self.view.scale = scale;
                     let after = before * factor as f32;
                     self.view.pan(after - before);
                 }
@@ -2188,14 +2228,17 @@ impl eframe::App for App {
             }
         }
         let panel_width = (width * 0.27).clamp(220.0, 360.0);
+        // The panels scroll both ways: text still wraps at the panel's width,
+        // and a row that cannot shrink to a phone's panel is scrolled to
+        // instead of being cut off.
         if self.show_bodies {
             egui::SidePanel::left("bodies").resizable(true).default_width(panel_width).max_width(width * 0.45).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.bodies_panel(ui));
+                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| self.bodies_panel(ui));
             });
         }
         if self.show_projectile {
             egui::SidePanel::right("projectile").resizable(true).default_width(panel_width).max_width(width * 0.45).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.projectile_panel(ui));
+                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| self.projectile_panel(ui));
             });
         }
         egui::CentralPanel::default().show(ctx, |ui| self.canvas(ui));
@@ -2650,5 +2693,64 @@ mod tests {
         app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth and Moon".into());
         assert_eq!(app.mass_unit(true), "kg");
         assert_eq!(app.fmt_mass(1.0), "1 kg");
+    }
+
+    /// The Barycentre button carries the view's centre, the trails and the
+    /// launch point along with the bodies: every trail still ends where
+    /// its body is, and nothing jumps on the screen.
+    #[test]
+    fn barycentre_shift_carries_trails_view_and_launch_point() {
+        let mut app = App::new();
+        // The preset is built barycentric, so push the Sun an au off first.
+        let sun = app.sim.system.find("Sun").map(|b| b.id()).expect("Sun");
+        app.sim.system.get_mut(sun).unwrap().position += Vec3::X * nbody_core::units::AU;
+        app.sim.reset_baseline();
+        for _ in 0..30 {
+            app.advance_frame(1.0 / 60.0);
+        }
+        app.push_trails();
+        let r = app.sim.system.center_of_mass();
+        assert!(r.norm() > 0.9 * nbody_core::units::AU);
+        app.spawn = Some(Vec3::ZERO);
+        let centre = app.view.center;
+        app.move_to_barycentre();
+        assert!(app.sim.system.center_of_mass().norm() < 1e-6 * r.norm());
+        assert_eq!(app.view.center, centre - r);
+        assert_eq!(app.spawn, Some(-r));
+        for b in app.sim.system.bodies() {
+            let end = *app.trails[&b.id()].back().expect("a trail");
+            assert!(end.distance(b.position) < 1.0, "{}: its trail ends {} m away from it", b.name, end.distance(b.position));
+        }
+    }
+
+    /// A wheel or trackpad fling of any size zooms by a positive factor: the
+    /// view can neither collapse to a point nor turn inside out.
+    #[test]
+    fn scroll_zoom_never_flips_or_collapses_the_view() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let mut frame = |app: &mut App, wheel: f32| {
+            let mut events = vec![egui::Event::PointerMoved(rect.center())];
+            if wheel != 0.0 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, wheel),
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        // The first frame lets the canvas learn where the pointer is.
+        frame(&mut app, 0.0);
+        let before = app.view.scale;
+        frame(&mut app, -6000.0);
+        let out = app.view.scale;
+        assert!(out.is_finite() && out > 0.0 && out < before, "scale {before} -> {out}");
+        frame(&mut app, 6000.0);
+        assert!(app.view.scale > out, "scale {out} -> {}", app.view.scale);
     }
 }
