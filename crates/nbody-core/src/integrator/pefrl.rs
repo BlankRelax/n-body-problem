@@ -22,7 +22,7 @@ use super::{IntegratorKind, Splitting};
 
 pub const XI: f64 = 0.178_617_895_844_809_1;
 pub const LAMBDA: f64 = -0.212_341_831_062_605_4;
-pub const CHI: f64 = -0.066_264_582_669_818_49;
+pub const CHI: f64 = -0.066_264_582_669_818_5;
 
 /// Drift-first: the step ends on a drift, so the force cache is left cold
 /// and every step makes all four evaluations.

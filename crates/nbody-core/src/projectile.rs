@@ -210,10 +210,10 @@ pub fn approach_geometry(
     direction: Vec3,
     offset: Option<Vec3>,
 ) -> Result<ApproachGeometry, ProjectileError> {
-    if !(v_inf > 0.0) {
+    if v_inf.is_nan() || v_inf <= 0.0 {
         return Err(ProjectileError::NonPositiveSpeed(v_inf));
     }
-    if !(b >= 0.0) {
+    if b.is_nan() || b < 0.0 {
         return Err(ProjectileError::NegativeImpactParameter(b));
     }
     let (dir, off) = approach_directions(direction, offset)?;

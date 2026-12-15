@@ -758,7 +758,7 @@ impl Shell {
     pub fn run_sweep(&self, template: &ProjectileSpec, bs: &[f64], vs: &[f64], max_time: f64) -> projectile::SweepResult {
         let total = bs.len() * vs.len();
         let mut progress = |done: usize, _total: usize| {
-            if done % (total / 20).max(1) == 0 || done == total {
+            if done.is_multiple_of((total / 20).max(1)) || done == total {
                 progress_line(&format!("  sweep {done}/{total}   "));
             }
         };

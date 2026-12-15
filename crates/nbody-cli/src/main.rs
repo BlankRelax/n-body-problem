@@ -534,12 +534,11 @@ fn cmd_info(scenario: &str) -> Result<()> {
         println!("Stability scales relative to {}:", primary.name);
         let l = &u.spec.length;
         println!(
-            "{:<14} {:>16} {:>18} {:>18}  {}",
+            "{:<14} {:>16} {:>18} {:>18}  note",
             "name",
             format!("Hill r [{l}]"),
             format!("Roche rigid [{l}]"),
-            format!("Roche fluid [{l}]"),
-            "note"
+            format!("Roche fluid [{l}]")
         );
         for b in shell.sim.system.bodies() {
             if b.id() == primary.id() {

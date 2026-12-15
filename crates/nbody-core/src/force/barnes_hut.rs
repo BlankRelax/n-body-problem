@@ -79,8 +79,9 @@ impl Scratch {
     /// Every body's acceleration from the tree as it stands, summed on the
     /// calling thread with the kept stack.
     fn traverse(&mut self, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, theta: f64, out: &mut [Vec3]) {
+        let walk = self.tree.walk(g, softening, theta);
         for (i, a) in out.iter_mut().enumerate() {
-            *a = self.tree.acceleration_on(i, pos, mass, g, softening, theta, &mut self.stack);
+            *a = walk.acceleration_on(i, pos, mass, &mut self.stack);
         }
     }
 }
@@ -215,15 +216,33 @@ impl Octree {
         self.nodes.len()
     }
 
-    /// Softened acceleration on body `i` with opening angle `theta`.
-    pub fn acceleration_on(&self, i: usize, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, theta: f64, stack: &mut Vec<u32>) -> Vec3 {
+    /// The tree with the constants of one evaluation, ready to be walked
+    /// for each body in turn.
+    pub fn walk(&self, g: f64, softening: f64, theta: f64) -> Walk<'_> {
+        Walk { tree: self, g, eps2: softening * softening, theta }
+    }
+}
+
+/// An [`Octree`] with `G`, the softening and the opening angle of one
+/// evaluation, which are the same for every body it is walked for.
+#[derive(Debug, Clone, Copy)]
+pub struct Walk<'a> {
+    tree: &'a Octree,
+    g: f64,
+    eps2: f64,
+    theta: f64,
+}
+
+impl Walk<'_> {
+    /// Softened acceleration on body `i`, with `stack` as the traversal stack.
+    pub fn acceleration_on(&self, i: usize, pos: &[Vec3], mass: &[f64], stack: &mut Vec<u32>) -> Vec3 {
+        let Walk { tree, g, eps2, theta } = *self;
         let pi = pos[i];
-        let eps2 = softening * softening;
         let mut acc = Vec3::ZERO;
         stack.clear();
         stack.push(0);
         while let Some(n) = stack.pop() {
-            let node = &self.nodes[n as usize];
+            let node = &tree.nodes[n as usize];
             if node.count == 0 {
                 continue;
             }
@@ -238,7 +257,7 @@ impl Octree {
                             acc += d * (g * mass[j] / (r2 * r2.sqrt()));
                         }
                     }
-                    cur = self.next[j];
+                    cur = tree.next[j];
                 }
                 continue;
             }
@@ -255,7 +274,7 @@ impl Octree {
                 // are skipped here rather than pushed and popped.
                 for o in 0..8 {
                     let child = node.first_child + o;
-                    if self.nodes[child as usize].count > 0 {
+                    if tree.nodes[child as usize].count > 0 {
                         stack.push(child);
                     }
                 }
@@ -284,11 +303,11 @@ pub fn accelerations_with(scratch: &mut Scratch, pos: &[Vec3], mass: &[f64], g: 
     {
         if n >= PARALLEL_MIN_BODIES {
             use rayon::prelude::*;
-            let tree = &scratch.tree;
-            out.par_iter_mut().enumerate().with_min_len(PARALLEL_CHUNK).for_each_init(
-                || Vec::with_capacity(64),
-                |stack, (i, a)| *a = tree.acceleration_on(i, pos, mass, g, softening, theta, stack),
-            );
+            let walk = scratch.tree.walk(g, softening, theta);
+            out.par_iter_mut()
+                .enumerate()
+                .with_min_len(PARALLEL_CHUNK)
+                .for_each_init(|| Vec::with_capacity(64), |stack, (i, a)| *a = walk.acceleration_on(i, pos, mass, stack));
             return;
         }
     }

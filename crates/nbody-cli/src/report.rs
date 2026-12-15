@@ -75,7 +75,7 @@ pub fn body_table(system: &NBodySystem, u: &Units) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{:<3} {:<14} {:<10} {:>14} {:>14} {:<12} {:>5}  {:<38} {}",
+        "{:<3} {:<14} {:<10} {:>14} {:>14} {:<12} {:>5}  {:<38} velocity [{}/{}]",
         "#",
         "name",
         "kind",
@@ -84,14 +84,15 @@ pub fn body_table(system: &NBodySystem, u: &Units) -> String {
         "material",
         "shell",
         format!("position [{}]", u.spec.length),
-        format!("velocity [{}/{}]", u.spec.length, u.spec.time)
+        u.spec.length,
+        u.spec.time
     );
     for (i, b) in system.bodies().iter().enumerate() {
         let p = b.position / u.sys.length;
         let v = b.velocity / u.sys.velocity();
         let _ = writeln!(
             out,
-            "{:<3} {:<14} {:<10} {:>14} {:>14} {:<12} {:>5}  {:<38} {}",
+            "{:<3} {:<14} {:<10} {:>14} {:>14} {:<12} {:>5}  {:<38} [{}, {}, {}]",
             i + 1,
             truncate(&b.name, 14),
             b.kind.name(),
@@ -100,7 +101,9 @@ pub fn body_table(system: &NBodySystem, u: &Units) -> String {
             truncate(b.material().name(), 12),
             b.structure().layers().len(),
             format!("[{}, {}, {}]", sig(p.x), sig(p.y), sig(p.z)),
-            format!("[{}, {}, {}]", sig(v.x), sig(v.y), sig(v.z)),
+            sig(v.x),
+            sig(v.y),
+            sig(v.z),
         );
     }
     let _ = writeln!(

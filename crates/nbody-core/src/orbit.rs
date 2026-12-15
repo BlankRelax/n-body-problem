@@ -104,10 +104,10 @@ fn perifocal_to_inertial(el: &Elements, v: Vec3) -> Vec3 {
 
 /// Position and velocity relative to the focus for the given elements.
 pub fn state_from_elements(mu: f64, el: &Elements) -> Result<(Vec3, Vec3), OrbitError> {
-    if !(mu > 0.0) {
+    if mu.is_nan() || mu <= 0.0 {
         return Err(OrbitError::NonPositiveMu(mu));
     }
-    if !(el.e >= 0.0) {
+    if el.e.is_nan() || el.e < 0.0 {
         return Err(OrbitError::BadEccentricity(el.e));
     }
     if el.a == 0.0 || !el.a.is_finite() {
@@ -451,7 +451,7 @@ pub fn conic_points(mu: f64, r: Vec3, v: Vec3, n: usize, r_max: f64) -> Vec<Vec3
     let oe = elements_from_state(mu, r, v);
     let el = oe.elements;
     let p = el.semi_latus_rectum();
-    if n < 2 || !el.a.is_finite() || !(p > 0.0) || oe.kind == OrbitKind::Parabolic {
+    if n < 2 || !el.a.is_finite() || p.is_nan() || p <= 0.0 || oe.kind == OrbitKind::Parabolic {
         return Vec::new();
     }
     let nu0 = if el.true_anomaly > PI { el.true_anomaly - 2.0 * PI } else { el.true_anomaly };

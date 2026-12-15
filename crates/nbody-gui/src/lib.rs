@@ -200,15 +200,19 @@ impl Frame {
         Frame { origin, theta, cos, sin }
     }
 
-    fn to_frame(&self, p: Vec3) -> Vec3 {
+    fn to_frame(self, p: Vec3) -> Vec3 {
         let d = p - self.origin;
         Vec3::new(self.cos * d.x + self.sin * d.y, -self.sin * d.x + self.cos * d.y, d.z)
     }
 
-    fn to_world(&self, q: Vec3) -> Vec3 {
+    fn to_world(self, q: Vec3) -> Vec3 {
         self.origin + Vec3::new(self.cos * q.x - self.sin * q.y, self.sin * q.x + self.cos * q.y, q.z)
     }
 }
+
+/// What a frame's cached diagnostics were computed for: the step count,
+/// the system generation, the clock, `G` and the softening.
+type DiagKey = (u64, u64, f64, f64, f64);
 
 pub struct App {
     sim: Simulation,
@@ -308,7 +312,7 @@ pub struct App {
     /// all while paused, however many panels read it. The clock is in the
     /// key because an emptied system advances its time without taking a
     /// step.
-    last_diag: Option<((u64, u64, f64, f64, f64), Diagnostics)>,
+    last_diag: Option<(DiagKey, Diagnostics)>,
     log: VecDeque<String>,
     error: Option<String>,
 
@@ -632,8 +636,10 @@ impl App {
     /// is recorded for the sparkline and its maximum.
     fn after_steps(&mut self, n_before: usize) {
         if self.sim.collisions.len() > n_before {
-            for e in self.sim.collisions[n_before..].to_vec() {
-                self.log_line(format!("t = {}: {}", self.fmt_time(e.time), e.describe()));
+            let lines: Vec<String> =
+                self.sim.collisions[n_before..].iter().map(|e| format!("t = {}: {}", self.fmt_time(e.time), e.describe())).collect();
+            for line in lines {
+                self.log_line(line);
             }
         }
         let d = self.diagnostics();
@@ -1228,10 +1234,10 @@ impl App {
             self.body_combo(ui, "orbit_target", &mut target, Some(id), true);
             self.orbit_target = target;
             if let Some(t) = target {
-                if ui.button("Circularise").on_hover_text("set the velocity for a circular orbit at the current distance").clicked() {
-                    if self.sim.system.set_circular_orbit(id, t, Vec3::Z).is_ok() {
-                        changed = true;
-                    }
+                if ui.button("Circularise").on_hover_text("set the velocity for a circular orbit at the current distance").clicked()
+                    && self.sim.system.set_circular_orbit(id, t, Vec3::Z).is_ok()
+                {
+                    changed = true;
                 }
             }
             let following = self.follow == Some(id);
@@ -2160,7 +2166,7 @@ impl App {
         let metres = target_px / self.view.scale;
         let unit_len = metres / self.units.length;
         let nice = 10f64.powf(unit_len.log10().floor());
-        let nice = [1.0, 2.0, 5.0].iter().map(|m| m * nice).filter(|v| *v <= unit_len).last().unwrap_or(nice);
+        let nice = [1.0, 2.0, 5.0].iter().map(|m| m * nice).rfind(|v| *v <= unit_len).unwrap_or(nice);
         let px = (nice * self.units.length * self.view.scale) as f32;
         let p0 = Pos2::new(rect.left() + 16.0, rect.bottom() - 16.0);
         painter.line_segment([p0, p0 + Vec2::new(px, 0.0)], Stroke::new(2.0f32, Color32::GRAY));

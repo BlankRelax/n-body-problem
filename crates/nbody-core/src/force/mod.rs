@@ -24,20 +24,13 @@ pub mod direct;
 use crate::vector::Vec3;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ForceMethod {
+    #[default]
     Direct,
     /// Octree with multipole-acceptance criterion `s/d < θ`.
-    BarnesHut {
-        theta: f64,
-    },
-}
-
-impl Default for ForceMethod {
-    fn default() -> Self {
-        ForceMethod::Direct
-    }
+    BarnesHut { theta: f64 },
 }
 
 impl ForceMethod {
