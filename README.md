@@ -576,14 +576,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   and a mass of zero is refused before anything is applied; `projectile
   material=ice` re-makes the loaded projectile in ice at its mass instead
   of firing the loaded one, and a second launch under the same name is
-  numbered (`Rogue 2`) so
-  the saved file reloads; a shell that starts empty picks its step from
-  the bodies added (a thousandth of a year once the Earth orbits the Sun,
-  Mercury's thousandth once it is added) until `dt` or `adaptive` is
-  given; a geometric `b` range with a zero bound and `nbody preset -o file`
-  without a name are refused; `nbody preset` lists the presets under their
-  theme headings, each once, and `sweep --json` writes its axes in the
-  scenario's units with a `units` table saying which.
+  numbered (`Rogue 2`) so the saved file reloads; a shell that starts
+  empty picks its step from the bodies added (a thousandth of a year once
+  the Earth orbits the Sun, Mercury's thousandth once it is added) until
+  `dt` or `adaptive` is given; a geometric `b` range with a zero bound and
+  `nbody preset -o file` without a name are refused; `nbody preset` lists
+  the presets under their theme headings, each once, and `sweep --json`
+  writes its axes in the scenario's units with a `units` table saying
+  which.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
