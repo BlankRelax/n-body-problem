@@ -300,35 +300,36 @@ impl Built {
     }
 }
 
-fn build_structure(
+/// Build a body's structure from what a scenario table or a shell command
+/// gives, all in SI. Explicit `layers` win. A `mass` alone or a `radius`
+/// alone makes a uniform sphere of the `material` (rock by default). Both
+/// together make a uniform sphere of exactly that mass and radius, in a
+/// custom material at the implied density that keeps the base material's
+/// name, restitution and colour; with a `core` as well, a two-layer fit of
+/// the core and the `material` as mantle. `label` names the body in the
+/// error. The shell's `add`, `set` and `projectile` build through here, so
+/// a body made at the prompt is the body the same table would make.
+pub fn build_structure(
     label: &str,
     mass: Option<f64>,
     radius: Option<f64>,
-    material: &Option<Material>,
-    core: &Option<Material>,
-    layers: &[LayerSpec],
-    u: &UnitSystem,
+    material: Option<Material>,
+    core: Option<Material>,
+    layers: Vec<Layer>,
 ) -> Result<SphericalStructure, ScenarioError> {
     let err = |reason: String| ScenarioError::Body { name: label.to_string(), reason };
     if !layers.is_empty() {
-        let ls = layers.iter().map(|l| Layer { outer_radius: l.outer_radius * u.length, material: l.material.clone() }).collect();
-        return SphericalStructure::from_layers(ls).map_err(|e| err(e.to_string()));
+        return SphericalStructure::from_layers(layers).map_err(|e| err(e.to_string()));
     }
-    let mass_si = mass.map(|m| m * u.mass);
-    let radius_si = radius.map(|r| r * u.length);
-    match (mass_si, radius_si) {
-        (Some(m), None) => {
-            SphericalStructure::uniform_with_mass(material.clone().unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string()))
-        }
-        (None, Some(r)) => {
-            SphericalStructure::uniform_with_radius(material.clone().unwrap_or(Material::Rock), r).map_err(|e| err(e.to_string()))
-        }
+    match (mass, radius) {
+        (Some(m), None) => SphericalStructure::uniform_with_mass(material.unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string())),
+        (None, Some(r)) => SphericalStructure::uniform_with_radius(material.unwrap_or(Material::Rock), r).map_err(|e| err(e.to_string())),
         (Some(m), Some(r)) => {
-            if let (Some(core), Some(mantle)) = (core, material) {
-                return structure::fit_two_layer(core.clone(), mantle.clone(), m, r).map_err(|e| err(e.to_string()));
+            if let (Some(core), Some(mantle)) = (core, material.clone()) {
+                return structure::fit_two_layer(core, mantle, m, r).map_err(|e| err(e.to_string()));
             }
             let density = m / structure::sphere_volume(r);
-            let base = material.clone().unwrap_or(Material::Rock);
+            let base = material.unwrap_or(Material::Rock);
             let mut custom = Material::custom(base.name(), density, base.restitution());
             if let Material::Custom { colour, .. } = &mut custom {
                 *colour = base.colour();
@@ -337,6 +338,21 @@ fn build_structure(
         }
         (None, None) => Err(err("needs a mass, a radius or layers".into())),
     }
+}
+
+/// [`build_structure`] for a scenario table, whose numbers are in the
+/// scenario's units.
+fn structure_of(
+    label: &str,
+    mass: Option<f64>,
+    radius: Option<f64>,
+    material: &Option<Material>,
+    core: &Option<Material>,
+    layers: &[LayerSpec],
+    u: &UnitSystem,
+) -> Result<SphericalStructure, ScenarioError> {
+    let layers = layers.iter().map(|l| Layer { outer_radius: l.outer_radius * u.length, material: l.material.clone() }).collect();
+    build_structure(label, mass.map(|m| m * u.mass), radius.map(|r| r * u.length), material.clone(), core.clone(), layers)
 }
 
 fn parse_force(name: &str, theta: f64) -> Result<ForceMethod, ScenarioError> {
@@ -381,7 +397,7 @@ impl Scenario {
             if system.find(&name).is_some() {
                 return Err(err("duplicate name".into()));
             }
-            let structure = build_structure(&name, spec.mass, spec.radius, &spec.material, &spec.core, &spec.layers, &u)?;
+            let structure = structure_of(&name, spec.mass, spec.radius, &spec.material, &spec.core, &spec.layers, &u)?;
             let (position, velocity) = if let Some(o) = &spec.orbit {
                 let primary = system
                     .find(&o.around)
@@ -439,7 +455,7 @@ impl Scenario {
 
         let (projectile, projectile_max_time) = match &self.projectile {
             Some(p) => {
-                let structure = build_structure(&p.name, p.mass, p.radius, &p.material, &p.core, &p.layers, &u)
+                let structure = structure_of(&p.name, p.mass, p.radius, &p.material, &p.core, &p.layers, &u)
                     .map_err(|e| ScenarioError::Projectile(e.to_string()))?;
                 let spec = ProjectileSpec {
                     name: p.name.clone(),

@@ -564,9 +564,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   them, and an unclosed quote is refused. `set` applies its properties in a
   fixed order, so `mass=` and `radius=` together give exactly that mass and
   radius whichever is typed first, an unknown key changes nothing, and a
-  rename onto a name in use is refused; `projectile material=ice` re-makes
-  the loaded projectile in ice at its mass instead of firing the loaded
-  one, and a second launch under the same name is numbered (`Rogue 2`) so
+  rename onto a name in use is refused; a body added or `set` with `mass=`
+  and `radius=` is built as a scenario table builds it, through the one
+  builder in core, so its custom material keeps the base material's colour,
+  and a mass of zero is refused before anything is applied; `projectile
+  material=ice` re-makes the loaded projectile in ice at its mass instead
+  of firing the loaded one, and a second launch under the same name is
+  numbered (`Rogue 2`) so
   the saved file reloads; a shell that starts empty picks its step from
   the bodies added (a thousandth of a year once the Earth orbits the Sun,
   Mercury's thousandth once it is added) until `dt` or `adaptive` is

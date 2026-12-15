@@ -10,7 +10,7 @@ use nbody_core::material::Material;
 use nbody_core::orbit::Elements;
 use nbody_core::presets;
 use nbody_core::projectile::{self, ProjectileSpec};
-use nbody_core::scenario::{Built, Scenario};
+use nbody_core::scenario::{self, Built, Scenario};
 use nbody_core::simulation::{Simulation, TimestepPolicy};
 use nbody_core::structure::{self, SphericalStructure};
 use nbody_core::vector::Vec3;
@@ -158,6 +158,14 @@ fn parse_f64(s: &str, what: &str) -> Result<f64> {
     s.parse::<f64>().with_context(|| format!("{what}: '{s}' is not a number"))
 }
 
+fn parse_positive(s: &str, what: &str) -> Result<f64> {
+    let x = parse_f64(s, what)?;
+    if !(x > 0.0 && x.is_finite()) {
+        bail!("{what} must be positive and finite (got {x})");
+    }
+    Ok(x)
+}
+
 fn parse_vec3(s: &str, what: &str) -> Result<Vec3> {
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
@@ -234,27 +242,20 @@ impl Shell {
         )
     }
 
-    /// Build a structure from REPL-style arguments.
-    pub fn structure_from_args(&self, kv: &HashMap<String, String>) -> Result<SphericalStructure> {
+    /// Build a structure from REPL-style arguments (`mass=`, `radius=`,
+    /// `material=`, `core=`) exactly as a scenario table would build it,
+    /// through [`scenario::build_structure`]; `label` names the body in
+    /// errors.
+    pub fn structure_from_args(&self, label: &str, kv: &HashMap<String, String>) -> Result<SphericalStructure> {
         let u = &self.units.sys;
+        if !kv.contains_key("mass") && !kv.contains_key("radius") {
+            bail!("give mass=<m> and/or radius=<r>");
+        }
         let mass = kv.get("mass").map(|s| parse_f64(s, "mass")).transpose()?.map(|m| m * u.mass);
         let radius = kv.get("radius").map(|s| parse_f64(s, "radius")).transpose()?.map(|r| r * u.length);
         let material = kv.get("material").map(|s| parse_material(s)).transpose()?;
         let core = kv.get("core").map(|s| parse_material(s)).transpose()?;
-        Ok(match (mass, radius) {
-            (Some(m), None) => SphericalStructure::uniform_with_mass(material.unwrap_or(Material::Rock), m)?,
-            (None, Some(r)) => SphericalStructure::uniform_with_radius(material.unwrap_or(Material::Rock), r)?,
-            (Some(m), Some(r)) => {
-                if let (Some(c), Some(mantle)) = (core, material.clone()) {
-                    structure::fit_two_layer(c, mantle, m, r)?
-                } else {
-                    let base = material.unwrap_or(Material::Rock);
-                    let density = m / structure::sphere_volume(r);
-                    SphericalStructure::uniform_with_radius(Material::custom(base.name(), density, base.restitution()), r)?
-                }
-            }
-            (None, None) => bail!("give mass=<m> and/or radius=<r>"),
-        })
+        Ok(scenario::build_structure(label, mass, radius, material, core, Vec::new())?)
     }
 
     pub fn run(&mut self) -> Result<()> {
@@ -341,7 +342,7 @@ impl Shell {
                 if self.sim.system.find(&name).is_some() {
                     bail!("a body named '{name}' already exists");
                 }
-                let structure = self.structure_from_args(&kv)?;
+                let structure = self.structure_from_args(&name, &kv)?;
                 let kind = kv
                     .get("kind")
                     .map(|k| BodyKind::parse(k).ok_or_else(|| anyhow!("unknown kind '{k}'")))
@@ -596,8 +597,9 @@ impl Shell {
     fn projectile_spec(&self, kv: &HashMap<String, String>, template: bool) -> Result<ProjectileSpec> {
         let u = self.units.sys;
         let base = self.projectile.clone();
+        let name = kv.get("name").cloned().or_else(|| base.as_ref().map(|b| b.name.clone())).unwrap_or_else(|| "projectile".into());
         let structure = if kv.contains_key("mass") || kv.contains_key("radius") {
-            self.structure_from_args(kv)?
+            self.structure_from_args(&name, kv)?
         } else if let Some(b) = &base {
             // A material alone re-makes the base body in it at the same
             // mass; with a core, at the same mass and radius.
@@ -624,12 +626,7 @@ impl Shell {
             Some(s) => parse_f64(s, "b")? * u.length,
             None => base.as_ref().map(|b| b.impact_parameter).unwrap_or(0.0),
         };
-        let mut spec = ProjectileSpec::new(
-            kv.get("name").cloned().or_else(|| base.as_ref().map(|b| b.name.clone())).unwrap_or_else(|| "projectile".into()),
-            structure,
-            v_inf,
-            b,
-        );
+        let mut spec = ProjectileSpec::new(name, structure, v_inf, b);
         spec.direction = match kv.get("dir") {
             Some(s) => parse_vec3(s, "dir")?,
             None => base.as_ref().map(|b| b.direction).unwrap_or(Vec3::X),
@@ -648,20 +645,21 @@ impl Shell {
     /// `set`'s properties, applied in a fixed order whatever order they
     /// were typed in (a `HashMap` hands them over in a different order on
     /// each run, and mass then radius is not radius then mass). Every value
-    /// is parsed first, so an unknown key or a bad number leaves the body
-    /// untouched; then the material; then mass and radius, both at once
-    /// making the body a uniform sphere of exactly that mass and radius in
-    /// its material (or the one given), one alone rescaling it
-    /// homologously; then position, velocity, name and kind. A new name
-    /// that another body already has is refused, as `add` refuses it.
+    /// is parsed first, so an unknown key or a bad number (a mass of zero
+    /// included) leaves the body untouched; then the material; then mass
+    /// and radius, both at once making the body a uniform sphere of exactly
+    /// that mass and radius in its material (or the one given), as a
+    /// scenario table would, one alone rescaling it homologously; then
+    /// position, velocity, name and kind. A new name that another body
+    /// already has is refused, as `add` refuses it.
     fn set_properties(&mut self, id: BodyId, kv: &HashMap<String, String>) -> Result<()> {
         let u = self.units.sys;
         let (mut mass, mut radius, mut material) = (None, None, None);
         let (mut position, mut velocity, mut new_name, mut kind) = (None, None, None, None);
         for (k, v) in kv {
             match k.as_str() {
-                "mass" => mass = Some(parse_f64(v, "mass")? * u.mass),
-                "radius" => radius = Some(parse_f64(v, "radius")? * u.length),
+                "mass" => mass = Some(parse_positive(v, "mass")? * u.mass),
+                "radius" => radius = Some(parse_positive(v, "radius")? * u.length),
                 "material" => material = Some(parse_material(v)?),
                 "pos" => position = Some(parse_vec3(v, "pos")? * u.length),
                 "vel" => velocity = Some(parse_vec3(v, "vel")? * u.velocity()),
@@ -682,11 +680,8 @@ impl Shell {
         match (mass, radius) {
             (Some(m), Some(r)) => {
                 let base = material.unwrap_or_else(|| b.material().clone());
-                let mut custom = Material::custom(base.name(), m / structure::sphere_volume(r), base.restitution());
-                if let Material::Custom { colour, .. } = &mut custom {
-                    *colour = base.colour();
-                }
-                b.set_structure(SphericalStructure::uniform_with_radius(custom, r)?);
+                let uniform = scenario::build_structure(&b.name, Some(m), Some(r), Some(base), None, Vec::new())?;
+                b.set_structure(uniform);
             }
             (mass, radius) => {
                 if let Some(m) = material {
@@ -904,6 +899,38 @@ mod tests {
         let mars = sh.sim.system.find("mars").unwrap();
         assert_eq!(mars.structure().surface_material().name(), "ice");
         assert!((mars.mass() / (1e-6 * sh.units.sys.mass) - 1.0).abs() < 1e-12);
+    }
+
+    /// A body added at the prompt with `mass=` and `radius=` is the body
+    /// the same scenario table would make: a uniform sphere of exactly that
+    /// mass and radius in a custom material that keeps the base material's
+    /// name, restitution and colour (the shell's own builder lost the
+    /// colour, so the body came up grey when the saved file was opened in
+    /// the GUI). `set` with both goes the same way, and a mass of zero
+    /// leaves the body untouched, material included.
+    #[test]
+    fn shell_bodies_are_built_like_scenario_bodies() {
+        let mut sh = shell("inner-solar-system");
+        let u = sh.units.sys;
+        assert!(sh.execute("add Snowball mass=1e-9 radius=1e-5 material=ice").unwrap());
+        let table =
+            scenario::build_structure("Snowball", Some(1e-9 * u.mass), Some(1e-5 * u.length), Some(Material::Ice), None, Vec::new())
+                .unwrap();
+        let b = sh.sim.system.find("Snowball").unwrap();
+        assert_eq!(b.structure().layers(), table.layers());
+        let m = b.structure().surface_material();
+        assert_eq!((m.name(), m.colour(), m.restitution()), ("ice", Material::Ice.colour(), Material::Ice.restitution()));
+        assert!((b.mass() / (1e-9 * u.mass) - 1.0).abs() < 1e-12);
+        assert!((b.radius() / (1e-5 * u.length) - 1.0).abs() < 1e-12);
+
+        assert!(sh.execute("set Snowball mass=2e-9 radius=1e-5 material=rock").unwrap());
+        let b = sh.sim.system.find("Snowball").unwrap();
+        assert_eq!(b.structure().surface_material().colour(), Material::Rock.colour());
+        assert!((b.mass() / (2e-9 * u.mass) - 1.0).abs() < 1e-12);
+        assert!(sh.execute("set Snowball material=ice mass=0").is_err(), "a mass of zero is refused");
+        let b = sh.sim.system.find("Snowball").unwrap();
+        assert_eq!(b.structure().surface_material().name(), "rock", "and nothing was applied first");
+        assert!(sh.execute("add Nothing material=ice").is_err(), "a body needs a mass or a radius");
     }
 
     /// `projectile material=ice` on a scenario with a `[projectile]` fires
