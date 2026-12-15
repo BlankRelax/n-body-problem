@@ -1048,7 +1048,7 @@ impl App {
                 doubling(l2),
                 doubling(l3)
             ));
-            ui.small("In the Solar System, SOHO was placed at Sun-Earth L1 to watch the Sun without interruption and JWST circles Sun-Earth L2; more than 16,000 known Trojan asteroids share Jupiter's orbit about its L4 and L5, and Earth has two, 2010 TK7 and 2020 XL5.");
+            ui.small("In the Solar System, SOHO was placed at Sun-Earth L1 to watch the Sun without interruption and JWST circles Sun-Earth L2; more than 16,000 known Trojan asteroids share Jupiter's orbit about its L4 and L5, and Earth has two known so far, 2010 TK7 and 2020 XL5.");
             if el.elements.e > 0.05 {
                 ui.small(format!("The pair's orbit has e = {:.3}: the points shown are those of the instantaneous circular problem and drift as it goes round.", el.elements.e));
             }
