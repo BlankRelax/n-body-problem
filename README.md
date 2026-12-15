@@ -185,7 +185,8 @@ lag +6.0°: ejected    leaves at 6.6 km/s
 ```
 
 `nbody sweep` does the same over a grid of `(v∞, b)` and prints the map,
-with each outcome's share of the cross-section (weighted by `2πb db`).
+with each outcome's share of the swept cross-section (the annulus from the
+smallest to the largest `b`, weighted by `2πb db`).
 
 ---
 
