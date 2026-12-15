@@ -196,6 +196,11 @@ pub struct App {
     /// Display time units of simulated time per real second.
     time_scale: f64,
     max_steps_per_frame: usize,
+    /// Simulated time the frames so far have paid for. Steps run until the
+    /// clock passes it, so a frame may overshoot by less than one step and
+    /// the next frame's budget absorbs the difference: every step is a whole
+    /// one, as in the CLI, instead of each frame ending on a fraction.
+    sim_target: f64,
     steps_last_frame: usize,
     lagging: bool,
 
@@ -307,6 +312,7 @@ impl App {
             running: false,
             time_scale: 1.0,
             max_steps_per_frame: if cfg!(target_arch = "wasm32") { 6_000 } else { 20_000 },
+            sim_target: 0.0,
             steps_last_frame: 0,
             lagging: false,
             view: View { center: Vec3::ZERO, scale: 1.0, yaw: 0.0, frame_yaw: 0.0, pitch: 0.0 },
@@ -428,6 +434,7 @@ impl App {
                 self.new_around = built.system.most_massive().map(|b| b.id());
                 self.orbit_target = self.new_around;
                 self.sim = Simulation::new(built.system, built.config);
+                self.sim_target = self.sim.system.time;
                 self.last_diag = None;
                 let hints = scenario.view.clone();
                 self.scenario = scenario;
@@ -561,13 +568,35 @@ impl App {
         (self.trail_span * self.units.time / self.trail_len() as f64).max(f64::MIN_POSITIVE)
     }
 
+    fn set_running(&mut self, on: bool) {
+        if on && !self.running {
+            // Time the clock moved while paused (the Step button) is not owed back.
+            self.sim_target = self.sim.system.time;
+        }
+        self.running = on;
+    }
+
+    /// The Step button: one whole step, from which the running target carries on.
+    fn step_once(&mut self) {
+        self.sim.step();
+        self.sim_target = self.sim.system.time;
+        self.push_trails();
+    }
+
     fn advance_frame(&mut self, real_dt: f64) {
         let budget = self.time_scale * self.units.time * real_dt.clamp(0.0, 0.1);
-        let target = self.sim.system.time + budget;
+        let now = self.sim.system.time;
+        // The target carries on from where the last frame left it, so the
+        // fraction of a step that frame overshot comes off this frame's
+        // budget and no step is ever cut short. A frame that could not keep
+        // up (the step cap) starts afresh from the clock instead of chasing
+        // its backlog.
+        self.sim_target = (self.sim_target + budget).min(now + budget);
+        let target = self.sim_target;
         let trail_interval = self.trail_interval();
         let mut steps = 0;
         while self.sim.system.time < target && steps < self.max_steps_per_frame {
-            let dt = self.sim.choose_dt().min(target - self.sim.system.time);
+            let dt = self.sim.choose_dt();
             if dt <= 0.0 {
                 break;
             }
@@ -705,11 +734,10 @@ impl App {
             }
             ui.separator();
             if ui.button(if self.running { "⏸ Pause (space)" } else { "▶ Run (space)" }).clicked() {
-                self.running = !self.running;
+                self.set_running(!self.running);
             }
             if ui.button("Step").clicked() {
-                self.sim.step();
-                self.push_trails();
+                self.step_once();
             }
             if ui.button("Reset").on_hover_text("start the scenario again").clicked() {
                 self.reset();
@@ -1346,7 +1374,7 @@ impl App {
         match self.sim.inject_projectile_at(self.p_name.clone(), structure, spawn, velocity) {
             Ok(id) => {
                 self.selected = Some(id);
-                self.running = true;
+                self.set_running(true);
                 let speed = self.fmt_speed(self.aim_velocity().norm());
                 self.log_line(format!("launched {} from {} at {speed}, heading {:.0}°", self.p_name, self.fmt_point(spawn), self.p_angle));
             }
@@ -1457,7 +1485,7 @@ impl App {
                         Ok(spec) => match self.sim.inject_projectile(&spec) {
                             Ok(id) => {
                                 self.selected = Some(id);
-                                self.running = true;
+                                self.set_running(true);
                                 self.log_line(format!(
                                     "launched {} (v∞ = {}, b = {})",
                                     spec.name,
@@ -2060,7 +2088,7 @@ impl eframe::App for App {
         });
         let typing = ctx.wants_keyboard_input();
         if space && !typing {
-            self.running = !self.running;
+            self.set_running(!self.running);
         }
         if fit && !typing {
             self.fit_view();
@@ -2360,6 +2388,42 @@ mod tests {
         });
         assert_eq!(around, None);
         assert_eq!(target, Some(sun));
+    }
+
+    /// Fixed-step runs in the GUI take whole steps only: the fraction of a
+    /// step a frame overshoots comes off the next frame's budget instead of
+    /// each frame ending on a cut-down step, so a GUI run is the CLI's run
+    /// with the same dt. A frame that hits the step cap drops its backlog.
+    #[test]
+    fn frames_take_whole_steps_and_carry_the_remainder() {
+        let mut app = App::new();
+        let TimestepPolicy::Fixed { dt } = app.sim.config().timestep else { panic!("the solar system has a fixed step") };
+        let frame = 1.0 / 60.0;
+        let budget = app.time_scale * app.units.time * frame;
+        // About 13.3 steps per frame: the budget is not a whole number of steps.
+        assert!((budget / dt).fract() > 0.1);
+        let t0 = app.sim.system.time;
+        for _ in 0..60 {
+            app.advance_frame(frame);
+            assert_eq!(app.sim.last_dt, dt);
+            assert!(app.sim.system.time >= app.sim_target && app.sim.system.time < app.sim_target + dt);
+        }
+        let elapsed = app.sim.system.time - t0;
+        assert!((elapsed - app.sim.steps as f64 * dt).abs() < 1e-9 * elapsed);
+        assert!((elapsed - 60.0 * budget).abs() < dt);
+        // Stepping by hand restarts the target from the clock, and so does running again.
+        app.step_once();
+        assert_eq!(app.sim_target, app.sim.system.time);
+        app.sim.step();
+        app.set_running(true);
+        assert_eq!(app.sim_target, app.sim.system.time);
+        // Capped frames must not build a backlog for later frames to chase.
+        app.max_steps_per_frame = 1;
+        for _ in 0..5 {
+            app.advance_frame(frame);
+            assert!(app.lagging);
+            assert!(app.sim_target <= app.sim.system.time + budget);
+        }
     }
 
     /// The co-rotating view must turn by the angle of the positions it
