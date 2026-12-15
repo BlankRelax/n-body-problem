@@ -633,4 +633,29 @@ mass = 1
         let e = Scenario::from_toml(text).unwrap().build().unwrap_err();
         assert!(e.to_string().contains("dt_min"), "{e}");
     }
+
+    /// A custom material is deserialised as written, so the file can carry a
+    /// coefficient of restitution outside [0, 1]. Building the body must
+    /// refuse it, naming the body and the offending property, on both the
+    /// mass-and-material path and the explicit-layers path.
+    #[test]
+    fn custom_material_restitution_is_validated() {
+        let text = r#"
+[[bodies]]
+name = "foam"
+mass = 1.0
+material = { custom = { name = "foam", density = 50, restitution = -0.5 } }
+"#;
+        let e = Scenario::from_toml(text).unwrap().build().unwrap_err();
+        assert!(e.to_string().contains("restitution"), "{e}");
+        assert!(e.to_string().contains("foam"), "{e}");
+        let text = r#"
+[[bodies]]
+name = "layered"
+layers = [{ outer_radius = 1.0, material = { custom = { name = "springy", density = 50, restitution = 1.5 } } }]
+"#;
+        let e = Scenario::from_toml(text).unwrap().build().unwrap_err();
+        assert!(e.to_string().contains("restitution"), "{e}");
+        assert!(e.to_string().contains("layered"), "{e}");
+    }
 }

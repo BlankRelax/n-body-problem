@@ -40,6 +40,8 @@ pub enum StructureError {
     BadRadius { index: usize, radius: f64 },
     #[error("material density must be positive and finite (got {0})")]
     BadDensity(f64),
+    #[error("coefficient of restitution must lie in [0, 1] (got {0})")]
+    BadRestitution(f64),
     #[error("mass must be positive and finite (got {0})")]
     BadMass(f64),
 }
@@ -52,6 +54,21 @@ pub fn sphere_volume(r: f64) -> f64 {
 #[inline]
 pub fn radius_of_volume(v: f64) -> f64 {
     (3.0 * v / (4.0 * PI)).cbrt()
+}
+
+/// A material a shell may be made of: positive finite density and a
+/// coefficient of restitution in `[0, 1]`. Built-in materials always pass;
+/// a `Custom` one read from a scenario file or built by hand need not.
+fn check_material(material: &Material) -> Result<(), StructureError> {
+    let rho = material.density();
+    if !(rho > 0.0) || !rho.is_finite() {
+        return Err(StructureError::BadDensity(rho));
+    }
+    let e = material.restitution();
+    if !(0.0..=1.0).contains(&e) {
+        return Err(StructureError::BadRestitution(e));
+    }
+    Ok(())
 }
 
 impl TryFrom<Vec<Layer>> for SphericalStructure {
@@ -78,11 +95,9 @@ impl SphericalStructure {
         if !(mass > 0.0) || !mass.is_finite() {
             return Err(StructureError::BadMass(mass));
         }
-        let rho = material.density();
-        if !(rho > 0.0) || !rho.is_finite() {
-            return Err(StructureError::BadDensity(rho));
-        }
-        Self::uniform_with_radius(material, radius_of_volume(mass / rho))
+        check_material(&material)?;
+        let radius = radius_of_volume(mass / material.density());
+        Self::uniform_with_radius(material, radius)
     }
 
     /// Build from shells; they are sorted by radius and validated.
@@ -96,10 +111,7 @@ impl SphericalStructure {
             if !(l.outer_radius > prev) || !l.outer_radius.is_finite() {
                 return Err(StructureError::BadRadius { index, radius: l.outer_radius });
             }
-            let rho = l.material.density();
-            if !(rho > 0.0) || !rho.is_finite() {
-                return Err(StructureError::BadDensity(rho));
-            }
+            check_material(&l.material)?;
             prev = l.outer_radius;
         }
         Ok(SphericalStructure { layers })
@@ -252,6 +264,7 @@ impl SphericalStructure {
         if !(thickness > 0.0) || !thickness.is_finite() {
             return Err(StructureError::BadRadius { index: self.layers.len(), radius: r });
         }
+        check_material(&material)?;
         self.layers.push(Layer { outer_radius: r, material });
         Ok(())
     }
@@ -408,5 +421,28 @@ mod tests {
         ])
         .is_err());
         assert!(SphericalStructure::uniform_with_mass(Material::Rock, -1.0).is_err());
+    }
+
+    /// `Material::custom` clamps its restitution, but a `Custom` value can
+    /// also arrive unclamped (deserialised from a file, or built by hand).
+    /// Every way of putting it into a structure must refuse it: a negative
+    /// product under the square root in the bounce law would turn the whole
+    /// system to NaN at the first contact.
+    #[test]
+    fn restitution_outside_unit_interval_rejected() {
+        let bad = |e: f64| Material::Custom { name: "odd".into(), density: 2000.0, restitution: e, colour: [0, 0, 0] };
+        for e in [-0.5, 1.5, f64::NAN] {
+            let r = SphericalStructure::uniform_with_mass(bad(e), 1e20);
+            assert!(matches!(r, Err(StructureError::BadRestitution(_))), "mass path, e = {e}: {r:?}");
+            let r = SphericalStructure::from_layers(vec![Layer { outer_radius: 10.0, material: bad(e) }]);
+            assert!(matches!(r, Err(StructureError::BadRestitution(_))), "layers path, e = {e}: {r:?}");
+            let mut s = SphericalStructure::uniform_with_radius(Material::Rock, 10.0).unwrap();
+            let r = s.push_shell(1.0, bad(e));
+            assert!(matches!(r, Err(StructureError::BadRestitution(_))), "shell path, e = {e}: {r:?}");
+            assert_eq!(s.layers().len(), 1, "a refused shell must not be added");
+        }
+        assert!(SphericalStructure::uniform_with_mass(bad(0.0), 1e20).is_ok());
+        assert!(SphericalStructure::uniform_with_mass(bad(1.0), 1e20).is_ok());
+        assert!(StructureError::BadRestitution(-0.5).to_string().contains("restitution"));
     }
 }
