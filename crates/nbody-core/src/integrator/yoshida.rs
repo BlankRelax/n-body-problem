@@ -14,35 +14,20 @@
 //! Three force evaluations per step, the acceleration cache being reused
 //! between consecutive kicks.
 
-use super::{AccelFn, Integrator, IntegratorKind, State};
+use super::{IntegratorKind, Splitting};
 
 const CBRT2: f64 = 1.259_921_049_894_873_2;
 pub const W1: f64 = 1.0 / (2.0 - CBRT2);
 pub const W0: f64 = 1.0 - 2.0 * W1;
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Yoshida4;
-
-impl Integrator for Yoshida4 {
-    fn kind(&self) -> IntegratorKind {
-        IntegratorKind::Yoshida4
-    }
-
-    fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
-        // Three KDK leapfrogs; adjacent half-kicks are merged into one kick.
-        s.ensure_acc(accel);
-        s.kick(0.5 * W1 * dt);
-        s.drift(W1 * dt);
-        s.evaluate(accel);
-        s.kick(0.5 * (W1 + W0) * dt);
-        s.drift(W0 * dt);
-        s.evaluate(accel);
-        s.kick(0.5 * (W0 + W1) * dt);
-        s.drift(W1 * dt);
-        s.evaluate(accel);
-        s.kick(0.5 * W1 * dt);
-    }
-}
+/// Three KDK leapfrogs of lengths `w₁h, w₀h, w₁h`; the adjacent half-kicks
+/// where two of them meet are merged into one kick.
+pub const YOSHIDA4: Splitting = Splitting {
+    kind: IntegratorKind::Yoshida4,
+    kick_first: true,
+    kicks: &[0.5 * W1, 0.5 * (W1 + W0), 0.5 * (W0 + W1), 0.5 * W1],
+    drifts: &[W1, W0, W1],
+};
 
 #[cfg(test)]
 mod tests {

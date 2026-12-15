@@ -418,7 +418,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 105 unit tests, among them:
+`cargo test --workspace` runs 107 unit tests, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -428,6 +428,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Integrator orders** measured on an eccentric Kepler orbit (≥ 2 for
   leapfrog, ≥ 4 for the others); symplectic schemes keep bounded energy error
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.
+* The symplectic schemes' coefficient tables sum to one step and imply the
+  stated evaluation counts; K steps cost exactly K times that count, plus
+  one evaluation to warm the force cache for the kick-first schemes.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and

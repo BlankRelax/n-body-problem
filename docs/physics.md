@@ -50,6 +50,17 @@ symplectic schemes are the standard for long orbital integrations
 | PEFRL (Omelyan, Mryglod & Folk 2002) | 4 | 4 | position-extended Forest–Ruth-like; coefficients optimised for the smallest error constant |
 | RK4 | 4 | 4 | not symplectic; included as the control: its energy error grows linearly |
 
+The three symplectic schemes are one table-driven composition
+(`integrator::Splitting`): each is its list of kick and drift coefficients,
+applied alternately with a force evaluation after every drift that a kick
+follows. The opening kick of a kick-first scheme (leapfrog, Yoshida) reuses
+the acceleration the previous step's closing evaluation left in the cache,
+which is why those cost one evaluation fewer than they have kicks, while
+PEFRL ends on a drift and pays for all four every step
+(`force_evaluation_counts_match_the_table` checks that K steps cost exactly
+K times the table's count, plus one to warm the cache for the kick-first
+schemes).
+
 `integrator/mod.rs` contains convergence tests that verify the observed
 orders on an eccentric Kepler orbit and that RK4 drifts while the symplectic
 schemes do not.

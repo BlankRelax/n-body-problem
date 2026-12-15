@@ -19,6 +19,10 @@
 //! Every scheme keeps the acceleration of the *current* positions cached in
 //! `State::acc` when it is cheap to do so, so that a kick-first scheme does
 //! not need an extra force evaluation at the start of each step.
+//!
+//! The three symplectic schemes are one composition, [`Splitting`], driven
+//! by a table of kick and drift coefficients; `leapfrog`, `yoshida` and
+//! `pefrl` hold the tables and the notes on where they come from.
 
 pub mod leapfrog;
 pub mod pefrl;
@@ -96,6 +100,64 @@ pub trait Integrator: Send {
     fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn);
 }
 
+/// A symplectic splitting scheme as its table of kick and drift
+/// coefficients (fractions of the step), applied alternately. A kick-first
+/// scheme runs `K D K D … K` and has one kick more than drifts; a
+/// drift-first one runs `D K D K … D` and has one drift more than kicks.
+/// The force is evaluated after every drift that a kick follows. The
+/// opening kick of a kick-first scheme takes the acceleration from the
+/// cache ([`State::ensure_acc`]), which the previous step's closing
+/// evaluation left valid, so such a scheme costs `drifts.len()`
+/// evaluations per step and a drift-first one `kicks.len()`.
+#[derive(Debug, Clone, Copy)]
+pub struct Splitting {
+    kind: IntegratorKind,
+    kick_first: bool,
+    kicks: &'static [f64],
+    drifts: &'static [f64],
+}
+
+impl Splitting {
+    /// Force evaluations one step costs once the cache is warm.
+    pub const fn force_evaluations(&self) -> usize {
+        if self.kick_first {
+            self.drifts.len()
+        } else {
+            self.kicks.len()
+        }
+    }
+}
+
+impl Integrator for Splitting {
+    fn kind(&self) -> IntegratorKind {
+        self.kind
+    }
+
+    fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
+        if self.kick_first {
+            // K (D K)*, the opening kick from the cached acceleration; the
+            // step ends on an evaluation at the final positions and a kick.
+            let (first, rest) = self.kicks.split_first().expect("a kick-first scheme has a kick");
+            s.ensure_acc(accel);
+            s.kick(first * dt);
+            for (d, k) in self.drifts.iter().zip(rest) {
+                s.drift(d * dt);
+                s.evaluate(accel);
+                s.kick(k * dt);
+            }
+        } else {
+            // (D K)* D: the step ends on a drift, which leaves the cache invalid.
+            let (last, init) = self.drifts.split_last().expect("a drift-first scheme has a drift");
+            for (d, k) in init.iter().zip(self.kicks) {
+                s.drift(d * dt);
+                s.evaluate(accel);
+                s.kick(k * dt);
+            }
+            s.drift(last * dt);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegratorKind {
@@ -161,9 +223,9 @@ impl IntegratorKind {
 
     pub fn build(self) -> Box<dyn Integrator> {
         match self {
-            IntegratorKind::Leapfrog => Box::new(leapfrog::Leapfrog),
-            IntegratorKind::Yoshida4 => Box::new(yoshida::Yoshida4),
-            IntegratorKind::Pefrl => Box::new(pefrl::Pefrl),
+            IntegratorKind::Leapfrog => Box::new(leapfrog::LEAPFROG),
+            IntegratorKind::Yoshida4 => Box::new(yoshida::YOSHIDA4),
+            IntegratorKind::Pefrl => Box::new(pefrl::PEFRL),
             IntegratorKind::Rk4 => Box::new(rk4::Rk4::default()),
         }
     }
@@ -242,6 +304,59 @@ pub(crate) mod tests {
             let (_, e2) = run(kind, dt1 / 2.0, 1.0, 0.3);
             let observed = (e1 / e2).log2();
             assert!(observed > kind.order() as f64 - 0.5, "{kind}: observed order {observed}");
+        }
+    }
+
+    /// Each table's kicks and its drifts sum to one whole step, the two
+    /// lists differ in length by one in the direction the scheme starts,
+    /// and the evaluation count the table implies is the one
+    /// `force_evaluations_per_step` states.
+    #[test]
+    fn splitting_tables_are_consistent() {
+        for sp in [leapfrog::LEAPFROG, yoshida::YOSHIDA4, pefrl::PEFRL] {
+            let sum = |c: &[f64]| c.iter().sum::<f64>();
+            assert!((sum(sp.kicks) - 1.0).abs() < 1e-15, "{}: kicks sum to {}", sp.kind, sum(sp.kicks));
+            assert!((sum(sp.drifts) - 1.0).abs() < 1e-15, "{}: drifts sum to {}", sp.kind, sum(sp.drifts));
+            if sp.kick_first {
+                assert_eq!(sp.kicks.len(), sp.drifts.len() + 1, "{}", sp.kind);
+            } else {
+                assert_eq!(sp.drifts.len(), sp.kicks.len() + 1, "{}", sp.kind);
+            }
+            assert_eq!(sp.force_evaluations() as u32, sp.kind.force_evaluations_per_step(), "{}", sp.kind);
+            assert_eq!(sp.kind.build().kind(), sp.kind);
+        }
+    }
+
+    /// K steps of a simulation cost exactly K times `force_evaluations_per_step`,
+    /// plus the one evaluation a kick-first scheme (leapfrog, Yoshida) makes
+    /// for its opening kick on the first step, before its cache is warm.
+    /// PEFRL ends every step on a drift and RK4 never caches, so they start
+    /// each step cold and pay nothing extra.
+    #[test]
+    fn force_evaluation_counts_match_the_table() {
+        use crate::body::Body;
+        use crate::collision::CollisionMode;
+        use crate::force::ForceMethod;
+        use crate::material::Material;
+        use crate::simulation::{Simulation, SimulationConfig, TimestepPolicy};
+        use crate::system::NBodySystem;
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1e-3, Vec3::X, Vec3::Y).unwrap());
+        for kind in IntegratorKind::ALL {
+            let cfg = SimulationConfig {
+                integrator: kind,
+                timestep: TimestepPolicy::fixed(0.01),
+                force: ForceMethod::Direct,
+                collisions: CollisionMode::None,
+            };
+            let mut sim = Simulation::new(s.clone(), cfg);
+            let steps = 25;
+            for _ in 0..steps {
+                sim.step();
+            }
+            let warm_up = if matches!(kind, IntegratorKind::Leapfrog | IntegratorKind::Yoshida4) { 1 } else { 0 };
+            assert_eq!(sim.force_evaluations, steps * u64::from(kind.force_evaluations_per_step()) + warm_up, "{kind}");
         }
     }
 }

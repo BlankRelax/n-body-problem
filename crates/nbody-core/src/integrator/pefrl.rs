@@ -18,36 +18,20 @@
 //! x += ξ h v
 //! ```
 
-use super::{AccelFn, Integrator, IntegratorKind, State};
+use super::{IntegratorKind, Splitting};
 
 pub const XI: f64 = 0.178_617_895_844_809_1;
 pub const LAMBDA: f64 = -0.212_341_831_062_605_4;
 pub const CHI: f64 = -0.066_264_582_669_818_49;
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Pefrl;
-
-impl Integrator for Pefrl {
-    fn kind(&self) -> IntegratorKind {
-        IntegratorKind::Pefrl
-    }
-
-    fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
-        s.drift(XI * dt);
-        s.evaluate(accel);
-        s.kick((1.0 - 2.0 * LAMBDA) * 0.5 * dt);
-        s.drift(CHI * dt);
-        s.evaluate(accel);
-        s.kick(LAMBDA * dt);
-        s.drift((1.0 - 2.0 * (CHI + XI)) * dt);
-        s.evaluate(accel);
-        s.kick(LAMBDA * dt);
-        s.drift(CHI * dt);
-        s.evaluate(accel);
-        s.kick((1.0 - 2.0 * LAMBDA) * 0.5 * dt);
-        s.drift(XI * dt);
-    }
-}
+/// Drift-first: the step ends on a drift, so the force cache is left cold
+/// and every step makes all four evaluations.
+pub const PEFRL: Splitting = Splitting {
+    kind: IntegratorKind::Pefrl,
+    kick_first: false,
+    kicks: &[(1.0 - 2.0 * LAMBDA) * 0.5, LAMBDA, LAMBDA, (1.0 - 2.0 * LAMBDA) * 0.5],
+    drifts: &[XI, CHI, 1.0 - 2.0 * (CHI + XI), CHI, XI],
+};
 
 #[cfg(test)]
 mod tests {

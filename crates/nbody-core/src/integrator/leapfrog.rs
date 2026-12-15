@@ -9,21 +9,6 @@
 //! Second order, symplectic and time-reversible. One force evaluation per
 //! step because `a(x_{n+1})` is cached for the next step's first kick.
 
-use super::{AccelFn, Integrator, IntegratorKind, State};
+use super::{IntegratorKind, Splitting};
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Leapfrog;
-
-impl Integrator for Leapfrog {
-    fn kind(&self) -> IntegratorKind {
-        IntegratorKind::Leapfrog
-    }
-
-    fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
-        s.ensure_acc(accel);
-        s.kick(0.5 * dt);
-        s.drift(dt);
-        s.evaluate(accel);
-        s.kick(0.5 * dt);
-    }
-}
+pub const LEAPFROG: Splitting = Splitting { kind: IntegratorKind::Leapfrog, kick_first: true, kicks: &[0.5, 0.5], drifts: &[1.0] };
