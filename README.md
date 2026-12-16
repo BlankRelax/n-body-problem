@@ -403,7 +403,8 @@ save my_system.toml
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
   out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
-  there is kept when the selection moves on, Enter or not), mass, radius,
+  there is kept when the selection moves on, Enter or not; one that another
+  body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body (its osculating elements, Hill
   radius, sphere of influence and rigid and fluid Roche limits relative to
@@ -497,7 +498,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 141 unit tests, among them:
+`cargo test --workspace` runs 147 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -510,7 +511,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.
 * The symplectic schemes' coefficient tables sum to one step and imply the
   stated evaluation counts; K steps cost exactly K times that count, plus
-  one evaluation to warm the force cache for the kick-first schemes.
+  one evaluation to warm the force cache for the kick-first schemes, which
+  alone end a step on an evaluation and so alone are asked for the pair
+  statistics an adaptive step reads.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
@@ -564,7 +567,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   elements the tracker reports.
 * The bodies a visit unbound are worked out when a report asks, from the
   state at that moment: none while everything stays bound, the one planet
-  thrown above its escape speed afterwards.
+  thrown above its escape speed afterwards. The names the tracker reports
+  (the nearest surface, the Hill sphere it is in) are copied only when they
+  change, not on every step of a run.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
@@ -574,7 +579,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Adaptive steps always advance the clock**, even in a head-on fall with
   no lower bound on Δt, and inverted or non-positive step settings are
   rejected with an error rather than a panic. After `G` or the softening
-  changes, every integrator steps exactly as a fresh run would.
+  changes, every integrator steps exactly as a fresh run would. With no
+  `dt_max`, one body (or `G = 0`) leaves the step unbounded: `run` takes
+  what is left of each interval in one exact free-flight step and `step`
+  declines, where an infinite step sent the clock to infinity and the body
+  to NaN, and with `G = 0` a closing pair still bounds it through the
+  contact clamp.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
   it was; `sweep` builds its projectile from every option typed, taking the
   `vinf` and `b` ranges itself, so it runs on a scenario without a
@@ -594,11 +604,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   numbered (`Rogue 2`) so the saved file reloads; a shell that starts
   empty picks its step from the bodies added (a thousandth of a year once
   the Earth orbits the Sun, Mercury's thousandth once it is added) until
-  `dt` or `adaptive` is given; a geometric `b` range with a zero bound and
+  `dt` or `adaptive` is given, and `step` refuses an adaptive step that
+  nothing bounds, saying why; a geometric `b` range with a zero bound and
   `nbody preset -o file` without a name are refused; `nbody preset` lists
-  the presets under their theme headings, each once, and `sweep --json`
+  the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
-  which.
+  which, and `elements` with a name no body has is an error naming it
+  rather than a report of no bodies.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
@@ -620,5 +632,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   of any size leaves the zoom positive, the scenario's description is
   shown under the top bar and stays through Reset, the Lagrange panel
   quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3),
-  and the body editor flags the Moon as inside Earth's fluid, then rigid,
-  Roche limit as it is moved inwards.
+  the body editor flags the Moon as inside Earth's fluid, then rigid, Roche
+  limit as it is moved inwards, a frame with nothing to bound an adaptive
+  step flies a lone body straight on instead of taking an infinite step,
+  and "Add body" pressed twice numbers the second "New planet 2" while a
+  rename onto a name in use is refused, so the saved file reloads.

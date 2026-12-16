@@ -270,19 +270,11 @@ pub fn default_start_distance(system: &NBodySystem, mu: f64, v_inf: f64, b: f64)
     (10.0 * extent).max(100.0 * radius).max(3.0 * q).max(3.0 * b)
 }
 
-/// `name` if no body has it yet, else `name 2`, `name 3`, ... (taken the
-/// way [`NBodySystem::find`] matches, without regard to case). A second
-/// projectile launched under the same name must not leave two bodies of
-/// one name, which a saved scenario would refuse to reload.
-fn unique_name(system: &NBodySystem, name: &str) -> String {
-    if system.find(name).is_none() {
-        return name.to_string();
-    }
-    (2..).map(|k| format!("{name} {k}")).find(|n| system.find(n).is_none()).expect("some suffix is free")
-}
-
 /// Create the projectile body on its incoming hyperbola and a tracker for
-/// it. A name already in use gets a numeric suffix (`unique_name`).
+/// it. A name already in use gets a numeric suffix
+/// ([`NBodySystem::unique_name`]): a second projectile launched under the
+/// same name must not leave two bodies of one name, which a saved scenario
+/// would refuse to reload.
 pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId, ProjectileTracker), ProjectileError> {
     if system.is_empty() {
         return Err(ProjectileError::EmptySystem);
@@ -295,7 +287,7 @@ pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId
     let com = system.center_of_mass();
     let vcom = system.com_velocity();
     let original_ids = system.ids();
-    let body = Body::new(unique_name(system, &spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
+    let body = Body::new(system.unique_name(&spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let mut tracker = ProjectileTracker::new(system, id, original_ids, d, spec.v_infinity, spec.direction.normalized());
     tracker.update(system, &[]);
@@ -321,7 +313,7 @@ pub fn inject_at(
     }
     let extent = system.extent();
     let original_ids = system.ids();
-    let body = Body::new(unique_name(system, &name.into()), structure, position, velocity).with_kind(BodyKind::Projectile);
+    let body = Body::new(system.unique_name(&name.into()), structure, position, velocity).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let idx = system.index_of(id).expect("just added");
     let (eps, r, v, _) = specific_energy_relative(system, idx).ok_or(ProjectileError::EmptySystem)?;
@@ -594,14 +586,20 @@ impl ProjectileTracker {
             self.closest_approach = dist;
             self.closest_approach_time = system.time;
         }
+        // The names below are cloned only when they change: this runs every
+        // step, and while the projectile closes in on a body or stays inside
+        // its Hill sphere a fresh copy each step would be an allocation each.
         let me = &system.bodies()[idx];
         for (j, b) in system.bodies().iter().enumerate() {
             if j == idx {
                 continue;
             }
             let gap = me.position.distance(b.position) - me.radius() - b.radius();
-            if self.closest_body.as_ref().map(|(_, g)| gap < *g).unwrap_or(true) {
-                self.closest_body = Some((b.name.clone(), gap));
+            if self.closest_body.as_ref().is_none_or(|(_, g)| gap < *g) {
+                match &mut self.closest_body {
+                    Some((name, g)) if *name == b.name => *g = gap,
+                    _ => self.closest_body = Some((b.name.clone(), gap)),
+                }
             }
         }
 
@@ -609,7 +607,7 @@ impl ProjectileTracker {
         // relative to the system is dominated by that body's local well and
         // its barycentric radial motion is meaningless, so verdicts and
         // periapsis/apoapsis counting are suspended until it is clear again.
-        self.encounter_with = None;
+        let mut encounter = None;
         if let Some(primary) = system
             .bodies()
             .iter()
@@ -622,13 +620,18 @@ impl ProjectileTracker {
                 if j == idx || j == pj || b.mass() <= 0.0 {
                     continue;
                 }
+                // Within three Hill radii, d < 3 a (m / 3M)^(1/3), taken
+                // cubed as d³ M < 9 a³ m to spare a cube root per body.
                 let a_j = b.position.distance(p.position);
-                let hill = a_j * (b.mass() / (3.0 * p.mass())).cbrt();
-                if me.position.distance(b.position) < 3.0 * hill {
-                    self.encounter_with = Some(b.name.clone());
+                let d = me.position.distance(b.position);
+                if d * d * d * p.mass() < 9.0 * a_j * a_j * a_j * b.mass() {
+                    encounter = Some(b.name.as_str());
                     break;
                 }
             }
+        }
+        if self.encounter_with.as_deref() != encounter {
+            self.encounter_with = encounter.map(str::to_string);
         }
         if self.encounter_with.is_some() {
             self.outcome = Outcome::InFlight { phase: Phase::Encounter };
@@ -1119,6 +1122,40 @@ mod tests {
         let el = tracker.current_elements(&s).unwrap();
         assert_relative_eq!(el.specific_energy, eps, max_relative = 1e-12);
         assert_relative_eq!(el.v_infinity.unwrap(), v_inf, max_relative = 1e-9);
+    }
+
+    /// The tracker updates every step. The names it reports, the body with
+    /// the closest surface and the one whose Hill sphere the projectile is
+    /// in, are copied only when they change: the copy each step the
+    /// projectile closed in on a body or stayed inside its Hill sphere was
+    /// an allocation per step through most of a run.
+    #[test]
+    fn tracker_names_are_copied_only_when_they_change() {
+        let built = crate::presets::projectile_capture().build().unwrap();
+        let (spec, max_t) = (built.projectile.clone().unwrap(), built.projectile_max_time.unwrap());
+        let mut sim = built.into_simulation();
+        sim.inject_projectile(&spec).unwrap();
+        // Each name with the address of its heap buffer.
+        let names = |t: &ProjectileTracker| {
+            let name = |n: &String| (n.clone(), n.as_ptr());
+            [t.closest_body.as_ref().map(|(n, _)| name(n)), t.encounter_with.as_ref().map(name)]
+        };
+        let (mut copies, mut changes, mut steps, mut encounter_steps) = (0, 0, 0, 0);
+        let mut last = names(&sim.trackers[0]);
+        while !sim.trackers[0].outcome.is_terminal() && sim.system.time < max_t {
+            sim.step();
+            steps += 1;
+            let now = names(&sim.trackers[0]);
+            for (a, b) in last.iter().zip(&now) {
+                copies += usize::from(a.as_ref().map(|x| x.1) != b.as_ref().map(|x| x.1));
+                changes += usize::from(a.as_ref().map(|x| &x.0) != b.as_ref().map(|x| &x.0));
+            }
+            encounter_steps += usize::from(now[1].is_some());
+            last = now;
+        }
+        assert!(matches!(sim.trackers[0].outcome, Outcome::Captured { .. }), "{:?}", sim.trackers[0].outcome);
+        assert!(steps > 10_000 && encounter_steps > 100, "{steps} steps, {encounter_steps} in an encounter");
+        assert!(changes > 0 && copies == changes, "{copies} copies for {changes} changes of name in {steps} steps");
     }
 
     #[test]

@@ -117,6 +117,18 @@ impl NBodySystem {
         self.bodies.iter_mut().find(|b| b.name.eq_ignore_ascii_case(name))
     }
 
+    /// `name` if no body has it yet, else the first of `name 2`, `name 3`,
+    /// ... that none has, matched the way [`find`](Self::find) matches,
+    /// without regard to case. A scenario with two bodies of one name will
+    /// not build, so a body added under a name nobody chose to check (a
+    /// projectile's, the GUI's "New planet") is given this one.
+    pub fn unique_name(&self, name: &str) -> String {
+        if self.find(name).is_none() {
+            return name.to_string();
+        }
+        (2..).map(|k| format!("{name} {k}")).find(|n| self.find(n).is_none()).expect("some suffix is free")
+    }
+
     pub fn id_of(&self, name: &str) -> Result<BodyId, SystemError> {
         self.find(name).map(|b| b.id()).ok_or_else(|| SystemError::NoSuchName(name.to_string()))
     }

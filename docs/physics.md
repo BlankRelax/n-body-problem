@@ -82,10 +82,11 @@ passing (`force::PairStats`, one multiply and one compare per pair) and
 the policy reads `t_min = 1/sqrt(G · max)` from it. Leapfrog and Yoshida
 end each step with a force evaluation at the final positions, so for them
 an adaptive run costs no second pass over the pairs; PEFRL and RK4 (whose
-last evaluation is elsewhere) and the tree (which does not visit every
-pair) fall back to `force::min_dynamical_time`, itself written to
-minimise `t⁴ = r⁶/m²` with no square root per pair. The two agree to
-round-off (`adaptive_steps_reuse_the_force_kernel_pair_statistics`).
+last evaluation is elsewhere, so they are not asked to gather statistics
+they would throw away) and the tree (which does not visit every pair) fall
+back to `force::min_dynamical_time`, itself written to minimise
+`t⁴ = r⁶/m²` with no square root per pair. The two agree to round-off
+(`adaptive_steps_reuse_the_force_kernel_pair_statistics`).
 
 The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
 falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
@@ -94,7 +95,13 @@ smaller than the spacing of floating-point numbers around the current time,
 so that `t + Δt == t` and the bodies move while the clock stands still.
 Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
 reject non-positive steps and `dt_min > dt_max` with an error
-(`TimestepPolicy::validate`).
+(`TimestepPolicy::validate`). An infinite `dt_max` is allowed (it is the
+default), and then nothing may bound the step: with fewer than two bodies
+or `G = 0` there is no dynamical time, and unless two bodies are closing
+on each other the step is infinite. The motion is free then, so any finite
+step is exact: `run_until` and the GUI's frames cover what is left of
+their interval in one step, while `Simulation::step` takes none rather
+than kick and drift by infinity (`unbounded_adaptive_steps_are_never_taken`).
 
 **Time-to-contact clamp.** Overlaps are only looked for at the end of a
 step, so a pair whose relative displacement per step exceeds its size can
@@ -118,7 +125,8 @@ stops a pair resting against each other, or closing slowly, from demanding
 ever smaller steps, and the step is never shortened by more than a factor
 of 1000 (`simulation::CONTACT_STEP_FLOOR`) nor below the clock resolution;
 it may, though, go below an adaptive policy's `dt_min`, which bounds only
-the dynamical-time estimate. The test
+the dynamical-time estimate, and an infinite step is cut to the time to
+contact itself, as a thousandth of it would still be infinite. The test
 `fast_head_on_pairs_do_not_tunnel_through_each_other` fires a pair at
 twenty times its escape speed with a fixed step of ten contact separations
 and with `η = 1`, and requires exactly one merger either way.

@@ -92,6 +92,12 @@ impl State {
 
 pub trait Integrator: Send {
     fn kind(&self) -> IntegratorKind;
+    /// Whether a step ends on a force evaluation at the final positions,
+    /// leaving `s.acc_valid` set: the kick-first splittings (leapfrog,
+    /// Yoshida) do; PEFRL, which ends on a drift, and RK4 do not. Only
+    /// then does the driver ask the force kernel for pair statistics,
+    /// which a step ending otherwise would throw away.
+    fn ends_on_evaluation(&self) -> bool;
     /// Advance the state by `dt`.
     ///
     /// A scheme that leaves `s.acc_valid` set must have made its last call
@@ -131,6 +137,10 @@ impl Splitting {
 impl Integrator for Splitting {
     fn kind(&self) -> IntegratorKind {
         self.kind
+    }
+
+    fn ends_on_evaluation(&self) -> bool {
+        self.kick_first
     }
 
     fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
@@ -325,6 +335,25 @@ pub(crate) mod tests {
             assert_eq!(sp.force_evaluations() as u32, sp.kind.force_evaluations_per_step(), "{}", sp.kind);
             assert_eq!(sp.kind.build().kind(), sp.kind);
         }
+    }
+
+    /// `ends_on_evaluation` is what a step does: the schemes that claim it
+    /// leave the cache valid for the final positions, the others leave it
+    /// invalid.
+    #[test]
+    fn ends_on_evaluation_matches_the_cache_a_step_leaves() {
+        for kind in IntegratorKind::ALL {
+            let mut integ = kind.build();
+            let mut s = State::new(vec![Vec3::new(1.0, 0.0, 0.0)], vec![Vec3::new(0.0, 1.0, 0.0)]);
+            integ.step(&mut s, 0.01, &mut kepler_accel);
+            assert_eq!(s.acc_valid, integ.ends_on_evaluation(), "{kind}");
+            if s.acc_valid {
+                let mut fresh = Vec::new();
+                kepler_accel(&s.pos, &mut fresh);
+                assert_eq!(s.acc, fresh, "{kind}: the cache is for the final positions");
+            }
+        }
+        assert!(IntegratorKind::Leapfrog.build().ends_on_evaluation() && !IntegratorKind::Pefrl.build().ends_on_evaluation());
     }
 
     /// K steps of a simulation cost exactly K times `force_evaluations_per_step`,
