@@ -316,9 +316,11 @@ impl Simulation {
         let force = self.config.force;
         let mass = &self.mass;
         let mut evals = 0u64;
-        // Only the adaptive policy wants the pair statistics (and only from
-        // the last evaluation, so each one overwrites the previous).
-        self.workspace.pair_stats = matches!(self.config.timestep, TimestepPolicy::Adaptive { .. });
+        // Only the adaptive policy wants the pair statistics, and only from
+        // an evaluation at the positions the step ends on (each overwrites
+        // the previous): PEFRL, which ends on a drift, and RK4 would gather
+        // them in every evaluation only to throw them away.
+        self.workspace.pair_stats = matches!(self.config.timestep, TimestepPolicy::Adaptive { .. }) && self.integrator.ends_on_evaluation();
         let workspace = &mut self.workspace;
         let mut last_stats = None;
         self.integrator.step(&mut self.state, dt, &mut |p: &[Vec3], out: &mut Vec<Vec3>| {
@@ -711,6 +713,8 @@ mod tests {
                 for step in 0..20 {
                     sim.step();
                     assert_eq!(sim.pair_stats.is_some(), fused, "{force:?} {integrator}: step {step}");
+                    // PEFRL and RK4 are not asked to gather what they would discard.
+                    assert_eq!(sim.workspace.pair_stats, sim.integrator.ends_on_evaluation(), "{integrator}");
                     let t = force::min_dynamical_time(&sim.state.pos, &sim.mass, sim.system.g, sim.system.softening);
                     let expected = (0.02 * t).min(0.1);
                     let dt = sim.choose_dt();

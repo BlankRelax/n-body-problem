@@ -24,6 +24,10 @@ impl Integrator for Rk4 {
         IntegratorKind::Rk4
     }
 
+    fn ends_on_evaluation(&self) -> bool {
+        false
+    }
+
     fn step(&mut self, s: &mut State, dt: f64, accel: &mut AccelFn) {
         let n = s.len();
         s.ensure_acc(accel);

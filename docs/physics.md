@@ -82,10 +82,11 @@ passing (`force::PairStats`, one multiply and one compare per pair) and
 the policy reads `t_min = 1/sqrt(G · max)` from it. Leapfrog and Yoshida
 end each step with a force evaluation at the final positions, so for them
 an adaptive run costs no second pass over the pairs; PEFRL and RK4 (whose
-last evaluation is elsewhere) and the tree (which does not visit every
-pair) fall back to `force::min_dynamical_time`, itself written to
-minimise `t⁴ = r⁶/m²` with no square root per pair. The two agree to
-round-off (`adaptive_steps_reuse_the_force_kernel_pair_statistics`).
+last evaluation is elsewhere, so they are not asked to gather statistics
+they would throw away) and the tree (which does not visit every pair) fall
+back to `force::min_dynamical_time`, itself written to minimise
+`t⁴ = r⁶/m²` with no square root per pair. The two agree to round-off
+(`adaptive_steps_reuse_the_force_kernel_pair_statistics`).
 
 The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
 falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
