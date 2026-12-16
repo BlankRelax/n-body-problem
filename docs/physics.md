@@ -94,7 +94,13 @@ smaller than the spacing of floating-point numbers around the current time,
 so that `t + Δt == t` and the bodies move while the clock stands still.
 Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
 reject non-positive steps and `dt_min > dt_max` with an error
-(`TimestepPolicy::validate`).
+(`TimestepPolicy::validate`). An infinite `dt_max` is allowed (it is the
+default), and then nothing may bound the step: with fewer than two bodies
+or `G = 0` there is no dynamical time, and unless two bodies are closing
+on each other the step is infinite. The motion is free then, so any finite
+step is exact: `run_until` and the GUI's frames cover what is left of
+their interval in one step, while `Simulation::step` takes none rather
+than kick and drift by infinity (`unbounded_adaptive_steps_are_never_taken`).
 
 **Time-to-contact clamp.** Overlaps are only looked for at the end of a
 step, so a pair whose relative displacement per step exceeds its size can
@@ -118,7 +124,8 @@ stops a pair resting against each other, or closing slowly, from demanding
 ever smaller steps, and the step is never shortened by more than a factor
 of 1000 (`simulation::CONTACT_STEP_FLOOR`) nor below the clock resolution;
 it may, though, go below an adaptive policy's `dt_min`, which bounds only
-the dynamical-time estimate. The test
+the dynamical-time estimate, and an infinite step is cut to the time to
+contact itself, as a thousandth of it would still be infinite. The test
 `fast_head_on_pairs_do_not_tunnel_through_each_other` fires a pair at
 twenty times its escape speed with a fixed step of ten contact separations
 and with `η = 1`, and requires exactly one merger either way.

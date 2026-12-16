@@ -497,7 +497,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 141 unit tests, among them:
+`cargo test --workspace` runs 143 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -574,7 +574,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Adaptive steps always advance the clock**, even in a head-on fall with
   no lower bound on Δt, and inverted or non-positive step settings are
   rejected with an error rather than a panic. After `G` or the softening
-  changes, every integrator steps exactly as a fresh run would.
+  changes, every integrator steps exactly as a fresh run would. With no
+  `dt_max`, one body (or `G = 0`) leaves the step unbounded: `run` takes
+  what is left of each interval in one exact free-flight step and `step`
+  declines, where an infinite step sent the clock to infinity and the body
+  to NaN, and with `G = 0` a closing pair still bounds it through the
+  contact clamp.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
   it was; `sweep` builds its projectile from every option typed, taking the
   `vinf` and `b` ranges itself, so it runs on a scenario without a
@@ -594,7 +599,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   numbered (`Rogue 2`) so the saved file reloads; a shell that starts
   empty picks its step from the bodies added (a thousandth of a year once
   the Earth orbits the Sun, Mercury's thousandth once it is added) until
-  `dt` or `adaptive` is given; a geometric `b` range with a zero bound and
+  `dt` or `adaptive` is given, and `step` refuses an adaptive step that
+  nothing bounds, saying why; a geometric `b` range with a zero bound and
   `nbody preset -o file` without a name are refused; `nbody preset` lists
   the presets under their theme headings, each once, and `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
@@ -620,5 +626,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   of any size leaves the zoom positive, the scenario's description is
   shown under the top bar and stays through Reset, the Lagrange panel
   quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3),
-  and the body editor flags the Moon as inside Earth's fluid, then rigid,
-  Roche limit as it is moved inwards.
+  the body editor flags the Moon as inside Earth's fluid, then rigid, Roche
+  limit as it is moved inwards, and a frame with nothing to bound an
+  adaptive step flies a lone body straight on instead of taking an infinite
+  step.

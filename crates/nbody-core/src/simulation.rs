@@ -87,7 +87,8 @@ pub fn clock_resolution(t: f64) -> f64 {
 
 /// The time-to-contact clamp never shortens the policy's step by more than
 /// this factor, so a step cannot collapse towards zero however fast and
-/// small a closing pair is.
+/// small a closing pair is. An unbounded step (see
+/// [`Simulation::choose_dt`]) is cut to the time to contact itself.
 pub const CONTACT_STEP_FLOOR: f64 = 1e-3;
 
 /// How far back from the end of the collision log a new bounce looks for
@@ -252,8 +253,17 @@ impl Simulation {
     /// scenario says, and the adaptive step `η · t_dyn` depends on
     /// separation and mass only, so at `v ≫ v_esc` both can carry a pair
     /// many contact separations per step. The clamp bites only in the last
-    /// step before a contact and never shortens a step by more than
+    /// step before a contact and never shortens a finite step by more than
     /// [`CONTACT_STEP_FLOOR`].
+    ///
+    /// The step is infinite when nothing bounds it: an adaptive policy
+    /// whose `dt_max` is infinite (the default of a scenario's
+    /// `[simulation.adaptive]` and of the shell's `adaptive <eta>`), on a
+    /// system where no pair has a finite dynamical time (fewer than two
+    /// bodies, or `G = 0`) and no pair is closing. The motion is then free
+    /// and any finite step is exact: [`run_until`](Self::run_until) takes
+    /// what is left of its interval, and [`step`](Self::step) declines to
+    /// move.
     pub fn choose_dt(&mut self) -> f64 {
         self.sync_state();
         let dt = match self.config.timestep {
@@ -276,12 +286,20 @@ impl Simulation {
         if contact >= dt {
             return dt;
         }
-        contact.max(CONTACT_STEP_FLOOR * dt).max(clock_resolution(self.system.time).min(dt))
+        // An unbounded step has no fraction to floor the clamp at: the
+        // floor would be infinite too and let a closing pair through.
+        let floor = if dt.is_finite() { CONTACT_STEP_FLOOR * dt } else { 0.0 };
+        contact.max(floor).max(clock_resolution(self.system.time).min(dt))
     }
 
-    /// Advance by one step; returns the step size used.
+    /// Advance by one step; returns the step size used. A step the policy
+    /// leaves unbounded (see [`choose_dt`](Self::choose_dt)) is not taken:
+    /// nothing moves and 0 is returned.
     pub fn step(&mut self) -> f64 {
         let dt = self.choose_dt();
+        if !dt.is_finite() {
+            return 0.0;
+        }
         self.step_with(dt);
         dt
     }
@@ -538,6 +556,56 @@ mod tests {
             assert!(steps < 100_000);
         }
         assert_eq!(sim.system.time, 2.0);
+    }
+
+    /// An adaptive policy without `dt_max` has nothing to bound its step on
+    /// a lone body (no pair, so no dynamical time), and `choose_dt` says so
+    /// with an infinite step. `step` must decline it rather than kick and
+    /// drift by infinity, which sent the clock to infinity and the body to
+    /// NaN; `run_until` covers its interval in one free-flight step, exact
+    /// for a body that feels no force. With `G = 0` a closing pair must
+    /// still bound the step through the contact clamp, whose floor of a
+    /// thousandth of an infinite step let the pair pass through each other.
+    #[test]
+    fn unbounded_adaptive_steps_are_never_taken() {
+        let unbounded = TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: f64::INFINITY };
+        assert!(unbounded.validate().is_ok());
+        let (x0, v) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.5, 0.0, -0.25));
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("A", Material::Rock, 1.0, x0, v).unwrap());
+        for integrator in IntegratorKind::ALL {
+            let cfg = SimulationConfig { integrator, timestep: unbounded, ..Default::default() };
+            let mut sim = Simulation::new(s.clone(), cfg);
+            assert_eq!(sim.choose_dt(), f64::INFINITY, "{integrator}");
+            assert_eq!(sim.step(), 0.0, "{integrator}");
+            assert_eq!((sim.system.time, sim.steps, sim.system.bodies()[0].position), (0.0, 0, x0), "{integrator}");
+            assert_eq!(sim.run_until(4.0), 1, "{integrator}");
+            assert_eq!(sim.system.time, 4.0, "{integrator}");
+            let b = &sim.system.bodies()[0];
+            assert!((b.position - (x0 + v * 4.0)).norm() < 1e-14, "{integrator}: {}", b.position);
+            assert_eq!(b.velocity, v, "{integrator}");
+        }
+
+        let mut s = NBodySystem::new(0.0);
+        let r = Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+        s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::new(-10.0 * r, 0.0, 0.0), Vec3::X).unwrap());
+        s.add(Body::uniform("B", Material::Rock, 1.0, Vec3::new(10.0 * r, 0.0, 0.0), -Vec3::X).unwrap());
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Leapfrog,
+            timestep: unbounded,
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Merge,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        // Surfaces 18 r apart, closing at 2: the clamp allows 9 r, to touching.
+        assert!((sim.choose_dt() / (9.0 * r) - 1.0).abs() < 1e-12, "{}", sim.choose_dt());
+        sim.advance(20.0 * r);
+        assert_eq!(sim.collisions.len(), 1, "{:?}", sim.collisions);
+        assert_eq!(sim.system.len(), 1);
+        // The remnant is at rest and alone: unbounded again, and declined.
+        assert_eq!(sim.choose_dt(), f64::INFINITY);
+        assert_eq!(sim.step(), 0.0);
+        assert!(sim.system.bodies()[0].position.is_finite());
     }
 
     /// `g` and `softening` are plain fields (the shell's `softening` command

@@ -447,10 +447,17 @@ impl Shell {
             }
             "step" => {
                 let n: usize = args.first().map(|s| s.parse()).transpose().context("step count")?.unwrap_or(1);
-                for _ in 0..n {
-                    self.sim.step();
+                let mut taken = 0;
+                while taken < n && self.sim.step() > 0.0 {
+                    taken += 1;
                 }
                 print!("{}", report::status(&mut self.sim, &self.units));
+                if taken < n {
+                    bail!(
+                        "{taken} of {n} steps taken: with dt_max infinite and no two bodies pulling on or closing on each \
+                         other, nothing bounds the adaptive step; use run <duration>, or adaptive <eta>,<dt_min>,<dt_max>"
+                    );
+                }
             }
             "run" => {
                 let d = parse_f64(args.first().ok_or_else(|| anyhow!("run <duration>"))?, "duration")? * u.time;
@@ -999,6 +1006,27 @@ mod tests {
         sh.execute("add Venus mass=2.4e-6 orbit=Sun,0.723").unwrap();
         assert!((dt(&sh) / (0.01 * YEAR) - 1.0).abs() < 1e-12, "a given step stays");
         assert!(!shell("giant-impact").auto_dt, "a scenario with adaptive steps gave its own");
+    }
+
+    /// `adaptive <eta>` leaves dt_max infinite, and with one body nothing
+    /// bounds the step: `step` took it all the same, which sent the clock
+    /// to infinity and the body to NaN. It is refused now, saying why, and
+    /// `run` still carries the body along its straight line.
+    #[test]
+    fn step_refuses_an_unbounded_adaptive_step() {
+        use nbody_core::units::{AU, YEAR};
+        let sc = Scenario { units: nbody_core::scenario::UnitSpec::astronomical(), ..Default::default() };
+        let mut sh = Shell::from_built(sc.build().unwrap(), "empty".into(), sc).unwrap();
+        sh.quiet = true;
+        sh.execute("adaptive 0.01").unwrap();
+        sh.execute("add Sun mass=1 vel=0,1,0").unwrap();
+        let e = sh.execute("step 3").unwrap_err();
+        assert!(e.to_string().starts_with("0 of 3 steps taken"), "{e}");
+        assert_eq!((sh.sim.system.time, sh.sim.system.find("Sun").unwrap().position), (0.0, Vec3::ZERO));
+        sh.execute("run 2").unwrap();
+        assert!((sh.sim.system.time / (2.0 * YEAR) - 1.0).abs() < 1e-12, "t = {}", sh.sim.system.time);
+        let sun = sh.sim.system.find("Sun").unwrap();
+        assert!((sun.position - Vec3::new(0.0, 2.0 * AU, 0.0)).norm() < 1e-12 * AU, "{}", sun.position);
     }
 
     /// `sweep` builds its projectile from every option typed and leaves the

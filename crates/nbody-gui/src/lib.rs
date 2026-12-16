@@ -665,6 +665,10 @@ impl App {
         let mut steps = 0;
         while self.sim.system.time < target && steps < self.max_steps_per_frame {
             let dt = self.sim.choose_dt();
+            // Nothing bounds the step (an adaptive policy without dt_max,
+            // and no pair pulling or closing): the motion is free, so the
+            // rest of the frame in one step is exact.
+            let dt = if dt.is_finite() { dt } else { target - self.sim.system.time };
             if dt <= 0.0 {
                 break;
             }
@@ -2568,6 +2572,29 @@ mod tests {
             app.advance_frame(frame);
             assert!(app.lagging);
             assert!(app.sim_target <= app.sim.system.time + budget);
+        }
+    }
+
+    /// An adaptive policy without dt_max (a scenario file's default) has
+    /// nothing to bound its step on a lone body. A frame took that infinite
+    /// step, sending the clock to infinity and the body to NaN; it covers
+    /// its budget in one step of free flight now.
+    #[test]
+    fn frames_with_an_unbounded_adaptive_step_stay_finite() {
+        let mut app = App::new();
+        app.clear_all();
+        app.sim.set_timestep(TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: f64::INFINITY });
+        let v = Vec3::new(0.0, 1.0, 0.0) * app.units.velocity();
+        app.sim.system.add(Body::uniform("Drifter", Material::Rock, 1e20, Vec3::ZERO, v).expect("body"));
+        app.sim.reset_baseline();
+        let frame = 1.0 / 60.0;
+        let budget = app.time_scale * app.units.time * frame;
+        for k in 1..=3 {
+            app.advance_frame(frame);
+            let (t, p) = (app.sim.system.time, app.sim.system.bodies()[0].position);
+            assert!(t.is_finite() && p.is_finite(), "frame {k}: {p} at t = {t}");
+            assert!((t / (k as f64 * budget) - 1.0).abs() < 1e-12, "frame {k}: t = {t}");
+            assert!((p - v * t).norm() < 1e-12 * (v * t).norm(), "frame {k}: {p}");
         }
     }
 
