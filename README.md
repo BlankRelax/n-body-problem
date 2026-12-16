@@ -498,7 +498,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 146 unit tests and a doctest, among them:
+`cargo test --workspace` runs 147 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -567,7 +567,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   elements the tracker reports.
 * The bodies a visit unbound are worked out when a report asks, from the
   state at that moment: none while everything stays bound, the one planet
-  thrown above its escape speed afterwards.
+  thrown above its escape speed afterwards. The names the tracker reports
+  (the nearest surface, the Hill sphere it is in) are copied only when they
+  change, not on every step of a run.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
