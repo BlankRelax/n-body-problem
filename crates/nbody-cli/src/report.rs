@@ -208,11 +208,15 @@ pub fn elements_line(el: &orbit::OrbitalElements, u: &Units) -> String {
 
 /// Osculating elements of every body relative to `primary` (default: the most massive).
 pub fn elements_table(system: &NBodySystem, primary: Option<&str>, u: &Units) -> String {
-    let Some(p) = (match primary {
-        Some(name) => system.find(name),
-        None => system.most_massive(),
-    }) else {
-        return "no bodies".to_string();
+    let p = match primary {
+        Some(name) => match system.find(name) {
+            Some(p) => p,
+            None => return format!("no body '{name}'\n"),
+        },
+        None => match system.most_massive() {
+            Some(p) => p,
+            None => return "no bodies\n".to_string(),
+        },
     };
     let mut out = String::new();
     let _ = writeln!(out, "Osculating elements relative to {} (two-body μ = G(M + m)):", p.name);

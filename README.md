@@ -498,7 +498,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 144 unit tests and a doctest, among them:
+`cargo test --workspace` runs 145 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -603,9 +603,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   `dt` or `adaptive` is given, and `step` refuses an adaptive step that
   nothing bounds, saying why; a geometric `b` range with a zero bound and
   `nbody preset -o file` without a name are refused; `nbody preset` lists
-  the presets under their theme headings, each once, and `sweep --json`
+  the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
-  which.
+  which, and `elements` with a name no body has is an error naming it
+  rather than a report of no bodies.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on

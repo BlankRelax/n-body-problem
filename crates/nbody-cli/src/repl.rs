@@ -325,7 +325,12 @@ impl Shell {
                 let b = self.sim.system.find(name).ok_or_else(|| anyhow!("no body '{name}'"))?;
                 print!("{}", report::body_detail(&self.sim.system, b, &self.units));
             }
-            "elements" => print!("{}", report::elements_table(&self.sim.system, args.first().copied(), &self.units)),
+            "elements" => {
+                if let Some(name) = args.first() {
+                    self.sim.system.find(name).ok_or_else(|| anyhow!("no body '{name}'"))?;
+                }
+                print!("{}", report::elements_table(&self.sim.system, args.first().copied(), &self.units))
+            }
             "status" | "energy" => print!("{}", report::status(&mut self.sim, &self.units)),
             "collisions" if args.is_empty() => print!("{}", report::collisions(&self.sim, &self.units)),
             "materials" => {
@@ -1027,6 +1032,20 @@ mod tests {
         assert!((sh.sim.system.time / (2.0 * YEAR) - 1.0).abs() < 1e-12, "t = {}", sh.sim.system.time);
         let sun = sh.sim.system.find("Sun").unwrap();
         assert!((sun.position - Vec3::new(0.0, 2.0 * AU, 0.0)).norm() < 1e-12 * AU, "{}", sun.position);
+    }
+
+    /// `elements` with a name that is no body's printed "no bodies", of a
+    /// system of six, and left the prompt on the same line; it is an error
+    /// naming the body now, as `show` is. A system that really has no
+    /// bodies still says so, on a line of its own.
+    #[test]
+    fn elements_names_a_missing_primary() {
+        let mut sh = shell("inner-solar-system");
+        let e = sh.execute("elements Foo").unwrap_err();
+        assert_eq!(e.to_string(), "no body 'Foo'");
+        assert!(sh.execute("elements sun").unwrap());
+        assert_eq!(report::elements_table(&sh.sim.system, Some("Foo"), &sh.units), "no body 'Foo'\n");
+        assert_eq!(report::elements_table(&nbody_core::system::NBodySystem::new(1.0), None, &sh.units), "no bodies\n");
     }
 
     /// `sweep` builds its projectile from every option typed and leaves the
