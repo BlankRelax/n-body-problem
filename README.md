@@ -403,7 +403,8 @@ save my_system.toml
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
   out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
-  there is kept when the selection moves on, Enter or not), mass, radius,
+  there is kept when the selection moves on, Enter or not; one that another
+  body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
   on a circular orbit around another body (its osculating elements, Hill
   radius, sphere of influence and rigid and fluid Roche limits relative to
@@ -497,7 +498,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 143 unit tests and a doctest, among them:
+`cargo test --workspace` runs 144 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -627,6 +628,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   shown under the top bar and stays through Reset, the Lagrange panel
   quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3),
   the body editor flags the Moon as inside Earth's fluid, then rigid, Roche
-  limit as it is moved inwards, and a frame with nothing to bound an
-  adaptive step flies a lone body straight on instead of taking an infinite
-  step.
+  limit as it is moved inwards, a frame with nothing to bound an adaptive
+  step flies a lone body straight on instead of taking an infinite step,
+  and "Add body" pressed twice numbers the second "New planet 2" while a
+  rename onto a name in use is refused, so the saved file reloads.

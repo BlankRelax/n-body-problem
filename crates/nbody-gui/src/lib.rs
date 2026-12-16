@@ -1084,11 +1084,19 @@ impl App {
     }
 
     /// Give the body whose name is being edited the typed name, if that is
-    /// new and not blank. True if it was renamed.
+    /// new and not blank. True if it was renamed. A name another body has
+    /// (in any case) is refused, as the shell's `set name=` refuses it: a
+    /// saved scenario with two bodies of one name will not load again. The
+    /// field then goes back to the body's name and the error says why.
     fn commit_rename(&mut self) -> bool {
         let Some(id) = self.edit_loaded_for else { return false };
         let name = self.edit_name.trim();
         if name.is_empty() || self.sim.system.get(id).is_none_or(|b| b.name == name) {
+            return false;
+        }
+        if self.sim.system.find(name).is_some_and(|other| other.id() != id) {
+            self.error = Some(format!("a body named '{name}' already exists"));
+            self.edit_name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_default();
             return false;
         }
         // `get_mut` marks the system as edited, so it is reached only for a real change.
@@ -1382,7 +1390,8 @@ impl App {
                     Ok(id) => {
                         self.selected = Some(id);
                         self.sim.reset_baseline();
-                        self.log_line(format!("added {}", self.new_name));
+                        let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_default();
+                        self.log_line(format!("added {name}"));
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -1447,6 +1456,9 @@ impl App {
         .map_err(|e| e.to_string())?;
         let name =
             if self.new_name.trim().is_empty() { format!("body{}", self.sim.system.len() + 1) } else { self.new_name.trim().to_string() };
+        // Pressing "Add body" again adds "New planet 2", not a second body of
+        // the same name, which a saved scenario would refuse to reload.
+        let name = self.sim.system.unique_name(&name);
         let mut body = Body::new(name, structure, Vec3::from(self.new_pos) * u.length, Vec3::from(self.new_vel) * u.velocity())
             .with_kind(self.new_kind);
         if let Some(around) = self.new_around {
@@ -2712,6 +2724,41 @@ mod tests {
         show(&mut app);
         assert_eq!(app.sim.system.get(earth).unwrap().name, "Terra");
         assert_eq!(app.sim.system.generation(), generation);
+    }
+
+    /// A saved scenario with two bodies of one name will not load again.
+    /// "Add body" pressed twice made two "New planet"s, and the name field
+    /// let Mars be renamed "earth"; the second body is numbered now, the
+    /// save reloads, and a rename onto a name in use (in any case) is
+    /// refused with an error while a body's own name may change case.
+    #[test]
+    fn bodies_keep_names_of_their_own() {
+        let mut app = App::new();
+        let first = app.build_new_body().expect("added");
+        let second = app.build_new_body().expect("added");
+        let name = |app: &App, id| app.sim.system.get(id).map(|b: &Body| b.name.clone()).expect("present");
+        assert_eq!((name(&app, first), name(&app, second)), ("New planet".to_string(), "New planet 2".to_string()));
+        let snap = Scenario::snapshot(&app.sim.system, app.sim.config(), &app.unit_spec, "snap", &app.scenario).expect("snapshot");
+        let again = Scenario::from_toml(&snap.to_toml().expect("toml")).expect("parses").build().expect("reloads");
+        assert_eq!(again.system.len(), app.sim.system.len());
+
+        let mars = app.sim.system.find("Mars").map(|b| b.id()).expect("Mars");
+        let ctx = egui::Context::default();
+        app.selected = Some(mars);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+        });
+        assert_eq!(app.edit_loaded_for, Some(mars));
+        let generation = app.sim.system.generation();
+        app.edit_name = "earth".into();
+        assert!(!app.commit_rename());
+        assert_eq!(name(&app, mars), "Mars");
+        assert_eq!(app.edit_name, "Mars", "the field goes back to the body's name");
+        assert!(app.error.as_deref().is_some_and(|e| e.contains("'earth' already exists")), "{:?}", app.error);
+        assert_eq!(app.sim.system.generation(), generation, "a refused rename edits nothing");
+        app.edit_name = "MARS".into();
+        assert!(app.commit_rename());
+        assert_eq!(name(&app, mars), "MARS");
     }
 
     /// Choosing the pair's secondary as its primary swaps the two, rather

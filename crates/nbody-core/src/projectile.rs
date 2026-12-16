@@ -270,19 +270,11 @@ pub fn default_start_distance(system: &NBodySystem, mu: f64, v_inf: f64, b: f64)
     (10.0 * extent).max(100.0 * radius).max(3.0 * q).max(3.0 * b)
 }
 
-/// `name` if no body has it yet, else `name 2`, `name 3`, ... (taken the
-/// way [`NBodySystem::find`] matches, without regard to case). A second
-/// projectile launched under the same name must not leave two bodies of
-/// one name, which a saved scenario would refuse to reload.
-fn unique_name(system: &NBodySystem, name: &str) -> String {
-    if system.find(name).is_none() {
-        return name.to_string();
-    }
-    (2..).map(|k| format!("{name} {k}")).find(|n| system.find(n).is_none()).expect("some suffix is free")
-}
-
 /// Create the projectile body on its incoming hyperbola and a tracker for
-/// it. A name already in use gets a numeric suffix (`unique_name`).
+/// it. A name already in use gets a numeric suffix
+/// ([`NBodySystem::unique_name`]): a second projectile launched under the
+/// same name must not leave two bodies of one name, which a saved scenario
+/// would refuse to reload.
 pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId, ProjectileTracker), ProjectileError> {
     if system.is_empty() {
         return Err(ProjectileError::EmptySystem);
@@ -295,7 +287,7 @@ pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId
     let com = system.center_of_mass();
     let vcom = system.com_velocity();
     let original_ids = system.ids();
-    let body = Body::new(unique_name(system, &spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
+    let body = Body::new(system.unique_name(&spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let mut tracker = ProjectileTracker::new(system, id, original_ids, d, spec.v_infinity, spec.direction.normalized());
     tracker.update(system, &[]);
@@ -321,7 +313,7 @@ pub fn inject_at(
     }
     let extent = system.extent();
     let original_ids = system.ids();
-    let body = Body::new(unique_name(system, &name.into()), structure, position, velocity).with_kind(BodyKind::Projectile);
+    let body = Body::new(system.unique_name(&name.into()), structure, position, velocity).with_kind(BodyKind::Projectile);
     let id = system.add(body);
     let idx = system.index_of(id).expect("just added");
     let (eps, r, v, _) = specific_energy_relative(system, idx).ok_or(ProjectileError::EmptySystem)?;
