@@ -443,7 +443,9 @@ pub struct ProjectileTracker {
     pub distance: f64,
     pub closest_approach: f64,
     pub closest_approach_time: f64,
-    /// Nearest any surface ever got (name, surface-to-surface gap in m).
+    /// Nearest any surface ever got (name, surface-to-surface gap in m):
+    /// zero for a body the projectile struck (merged with or bounced off),
+    /// negative if it passed through one with collisions off.
     pub closest_body: Option<(String, f64)>,
     pub periapsis_passages: u32,
     pub apoapsis_passages: u32,
@@ -549,6 +551,16 @@ impl ProjectileTracker {
             return &self.outcome;
         }
         for e in events {
+            // The gaps below are measured after the step's collisions were
+            // resolved, when a bounced pair has been pushed clear and a
+            // merged one is a single body: a contact is the zero gap they
+            // would not see.
+            if e.a == self.id || e.b == self.id {
+                let other = if e.a == self.id { &e.b_name } else { &e.a_name };
+                if self.closest_body.as_ref().is_none_or(|(_, g)| *g > 0.0) {
+                    self.closest_body = Some((other.clone(), 0.0));
+                }
+            }
             match &e.outcome {
                 CollisionOutcome::Merged { survivor, removed } => {
                     if *removed == self.id {
@@ -1258,5 +1270,42 @@ mod tests {
         assert!(matches!(outcome, Outcome::Merged { .. }), "{outcome:?}");
         assert_eq!(sim.system.len(), 1);
         assert_relative_eq!(sim.system.total_mass(), 1.0 + 1e-3, max_relative = 1e-12);
+    }
+
+    /// The tracker measures the gaps after each step's collisions have been
+    /// resolved, when a bounced pair has been pushed clear and a merged pair
+    /// is one body, so a projectile that struck a body was reported as never
+    /// closer to it than the last gap before the contact: 342 km for the
+    /// rogue planet that hits Jupiter, a part in 10¹² for Theia's bounce. A
+    /// contact is a gap of zero, whether the projectile is swallowed or does
+    /// the swallowing, and a wider gap after a bounce does not replace it.
+    #[test]
+    fn a_struck_body_was_reached_at_zero_gap() {
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Leapfrog,
+            timestep: TimestepPolicy::Adaptive { eta: 0.01, dt_min: 1e-7, dt_max: 0.05 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Physical,
+        };
+        for (proj_mass, absorbed) in [(1e-3, false), (10.0, true)] {
+            let mut s = NBodySystem::new(1.0);
+            s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+            let proj = SphericalStructure::uniform_with_mass(Material::Rock, proj_mass).unwrap();
+            let mut sim = Simulation::new(s, cfg.clone());
+            sim.inject_projectile(&ProjectileSpec::new("p", proj, 0.5, 0.0).with_start_distance(20.0)).unwrap();
+            sim.run_projectile(100.0);
+            assert_eq!(sim.collisions.len(), 1, "{:?}", sim.collisions);
+            let t = &sim.trackers[0];
+            assert_eq!(t.absorbed.len(), usize::from(absorbed), "mass {proj_mass}: {:?}", t.absorbed);
+            assert_eq!(t.closest_body, Some(("M".to_string(), 0.0)), "mass {proj_mass}");
+        }
+        // A bounce, then the fall back and the merger.
+        let built = crate::presets::preset("giant-impact").unwrap().build().unwrap();
+        let (spec, max_t) = (built.projectile.clone().unwrap(), built.projectile_max_time.unwrap());
+        let mut sim = built.into_simulation();
+        sim.inject_projectile(&spec).unwrap();
+        sim.run_projectile(max_t);
+        let t = &sim.trackers[0];
+        assert_eq!((t.bounces, t.closest_body.clone()), (1, Some(("Proto-Earth".to_string(), 0.0))));
     }
 }

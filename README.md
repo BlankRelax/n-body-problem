@@ -200,7 +200,7 @@ and reports
 | **captured** | bound (ε < 0) after passing periapsis and clearing three Hill radii of every planet; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
 | **ejected** | unbound and receding past its start distance; the outgoing `v∞` and deflection are printed |
 | **merged** | absorbed by a body (the collision log says which, at what speed and angle) |
-| plus | any original body that the visit left unbound, and the closest surface-to-surface miss |
+| plus | any original body that the visit left unbound, and how close it came to any surface (zero for a body it struck) |
 
 The built-in `projectile-capture` scenario aims a rogue Earth-mass planet so
 that its periapsis lies on Jupiter's orbit and phases Jupiter to be a chosen
@@ -508,7 +508,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 150 unit tests and a doctest, among them:
+`cargo test --workspace` runs 151 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -579,7 +579,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   state at that moment: none while everything stays bound, the one planet
   thrown above its escape speed afterwards. The names the tracker reports
   (the nearest surface, the Hill sphere it is in) are copied only when they
-  change, not on every step of a run.
+  change, not on every step of a run. A body the projectile struck, whether
+  it was swallowed, did the swallowing or bounced, was reached at a gap of
+  zero, not at the last gap seen before the contact.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
