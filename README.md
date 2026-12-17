@@ -501,7 +501,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 149 unit tests and a doctest, among them:
+`cargo test --workspace` runs 150 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -589,7 +589,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   what is left of each interval in one exact free-flight step and `step`
   declines, where an infinite step sent the clock to infinity and the body
   to NaN, and with `G = 0` a closing pair still bounds it through the
-  contact clamp.
+  contact clamp. An interval that is a whole number of steps (each of
+  `nbody run`'s 200 samples of the Solar System is 120) takes exactly that
+  many: the step that would leave the clock's rounding, a few parts in
+  10¹⁰ of a step, still to go is stretched to the end of the interval
+  instead of being followed by a step of its own.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
   it was; `sweep` builds its projectile from every option typed, taking the
   `vinf` and `b` ranges itself, so it runs on a scenario without a

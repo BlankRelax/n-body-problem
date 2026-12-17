@@ -390,9 +390,7 @@ fn cmd_projectile(
     let mut last_label = String::new();
     for k in 1..=samples {
         let t_target = t0 + max_time * k as f64 / samples as f64;
-        while shell.sim.system.time < t_target {
-            let dt = shell.sim.choose_dt().min(t_target - shell.sim.system.time);
-            shell.sim.step_with(dt);
+        while shell.sim.step_toward(t_target) > 0.0 {
             if shell.sim.trackers.last().map(|t| t.outcome.is_terminal()).unwrap_or(true) {
                 break;
             }

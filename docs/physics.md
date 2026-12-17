@@ -103,6 +103,17 @@ step is exact: `run_until` and the GUI's frames cover what is left of
 their interval in one step, while `Simulation::step` takes none rather
 than kick and drift by infinity (`unbounded_adaptive_steps_are_never_taken`).
 
+`run_until` (and so each of `nbody run`'s samples and the shell's `run`)
+shortens the last step of an interval to land on its end. The clock is a
+sum of steps and gathers rounding as it goes, so after the last whole step
+of an interval that is a whole number of fixed steps it can still be a few
+parts in 10¹⁰ of a step short of the end; covering that sliver used to
+take a step of its own, with all its force evaluations. A step that would
+leave less than a millionth of itself to go (`simulation::SLIVER`) is
+stretched to the end instead (`Simulation::step_toward`), a change no
+integrator can tell from the step it replaces
+(`intervals_of_whole_steps_take_no_sliver_steps`).
+
 **Time-to-contact clamp.** Overlaps are only looked for at the end of a
 step, so a pair whose relative displacement per step exceeds its size can
 pass straight through each other between two checks. Neither policy guards
