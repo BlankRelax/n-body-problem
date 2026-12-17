@@ -498,7 +498,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 147 unit tests and a doctest, among them:
+`cargo test --workspace` runs 148 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -635,5 +635,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the body editor flags the Moon as inside Earth's fluid, then rigid, Roche
   limit as it is moved inwards, a frame with nothing to bound an adaptive
   step flies a lone body straight on instead of taking an infinite step,
-  and "Add body" pressed twice numbers the second "New planet 2" while a
-  rename onto a name in use is refused, so the saved file reloads.
+  "Add body" pressed twice numbers the second "New planet 2" while a
+  rename onto a name in use is refused, so the saved file reloads, and a
+  body added with a radius is built as a scenario table builds it, in its
+  material's colour rather than a custom grey.
