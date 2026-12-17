@@ -307,8 +307,9 @@ impl Built {
 /// custom material at the implied density that keeps the base material's
 /// name, restitution and colour; with a `core` as well, a two-layer fit of
 /// the core and the `material` as mantle. `label` names the body in the
-/// error. The shell's `add`, `set` and `projectile` build through here, so
-/// a body made at the prompt is the body the same table would make.
+/// error. The shell's `add`, `set` and `projectile` and the GUI's "Add
+/// body" build through here, so a body made at the prompt or in the panel
+/// is the body the same table would make.
 pub fn build_structure(
     label: &str,
     mass: Option<f64>,

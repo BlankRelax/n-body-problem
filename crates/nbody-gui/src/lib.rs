@@ -21,7 +21,7 @@ use nbody_core::material::Material;
 use nbody_core::orbit::{self, Elements};
 use nbody_core::presets;
 use nbody_core::projectile::{self, Outcome, Phase, ProjectileSpec};
-use nbody_core::scenario::{Scenario, UnitSpec};
+use nbody_core::scenario::{self, Scenario, UnitSpec};
 use nbody_core::simulation::{Simulation, TimestepPolicy};
 use nbody_core::structure::{self, SphericalStructure};
 use nbody_core::units::UnitSystem;
@@ -1437,28 +1437,25 @@ impl App {
 
     fn build_new_body(&mut self) -> Result<BodyId, String> {
         let u = self.units;
-        let mass = self.new_mass * u.mass;
-        let structure = if self.new_radius > 0.0 {
-            let r = self.new_radius * u.length;
-            match &self.new_core {
-                Some(core) => structure::fit_two_layer(core.clone(), self.new_material.clone(), mass, r),
-                None => {
-                    let density = mass / structure::sphere_volume(r);
-                    SphericalStructure::uniform_with_radius(
-                        Material::custom(self.new_material.name(), density, self.new_material.restitution()),
-                        r,
-                    )
-                }
-            }
-        } else {
-            SphericalStructure::uniform_with_mass(self.new_material.clone(), mass)
-        }
-        .map_err(|e| e.to_string())?;
         let name =
             if self.new_name.trim().is_empty() { format!("body{}", self.sim.system.len() + 1) } else { self.new_name.trim().to_string() };
         // Pressing "Add body" again adds "New planet 2", not a second body of
         // the same name, which a saved scenario would refuse to reload.
         let name = self.sim.system.unique_name(&name);
+        // Built as a scenario table (and the shell's `add`) builds it: a
+        // mass alone gives a uniform sphere of the material; with a radius
+        // too, a two-layer fit when a core is chosen, else a uniform body of
+        // exactly that mass and radius whose material keeps its colour.
+        let radius = (self.new_radius > 0.0).then_some(self.new_radius * u.length);
+        let structure = scenario::build_structure(
+            &name,
+            Some(self.new_mass * u.mass),
+            radius,
+            Some(self.new_material.clone()),
+            self.new_core.clone(),
+            Vec::new(),
+        )
+        .map_err(|e| e.to_string())?;
         let mut body = Body::new(name, structure, Vec3::from(self.new_pos) * u.length, Vec3::from(self.new_vel) * u.velocity())
             .with_kind(self.new_kind);
         if let Some(around) = self.new_around {
@@ -2759,6 +2756,36 @@ mod tests {
         app.edit_name = "MARS".into();
         assert!(app.commit_rename());
         assert_eq!(name(&app, mars), "MARS");
+    }
+
+    /// "Add body" builds its body as a scenario table and the shell's `add`
+    /// build theirs: given a radius and no core, a uniform body of exactly
+    /// that mass and radius whose material keeps its name, restitution and
+    /// colour (the panel's own copy of the rule made it a grey custom
+    /// material, so an icy body was drawn grey); with a core, the two-layer
+    /// fit; with no radius, a uniform sphere of the material.
+    #[test]
+    fn added_bodies_are_built_like_scenario_bodies() {
+        let mut app = App::new();
+        let u = app.units;
+        let table = |radius: Option<f64>, core: Option<Material>| {
+            scenario::build_structure("x", Some(3e-6 * u.mass), radius.map(|r| r * u.length), Some(Material::Ice), core, Vec::new())
+                .expect("structure")
+        };
+        app.new_material = Material::Ice;
+        app.new_mass = 3e-6;
+        for (radius, core) in [(1e-4, None), (4.3e-5, Some(Material::Iron)), (0.0, Some(Material::Iron))] {
+            app.new_radius = radius;
+            app.new_core = core.clone();
+            let id = app.build_new_body().expect("added");
+            let b = app.sim.system.get(id).expect("present");
+            let expected = table((radius > 0.0).then_some(radius), core);
+            assert_eq!(b.structure().layers(), expected.layers(), "radius {radius}");
+            assert_eq!(b.colour(), Material::Ice.colour(), "radius {radius}: drawn in the material's colour");
+            assert_eq!(b.structure().surface_material().name(), "ice");
+            assert!((b.mass() / (3e-6 * u.mass) - 1.0).abs() < 1e-12);
+        }
+        assert_eq!(app.sim.system.find("New planet 2").map(|b| b.structure().layers().len()), Some(2), "the cored fit");
     }
 
     /// Choosing the pair's secondary as its primary swaps the two, rather

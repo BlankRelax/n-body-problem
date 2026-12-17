@@ -200,7 +200,7 @@ and reports
 | **captured** | bound (ε < 0) after passing periapsis and clearing three Hill radii of every planet; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
 | **ejected** | unbound and receding past its start distance; the outgoing `v∞` and deflection are printed |
 | **merged** | absorbed by a body (the collision log says which, at what speed and angle) |
-| plus | any original body that the visit left unbound, and the closest surface-to-surface miss |
+| plus | any original body that the visit left unbound, and how close it came to any surface (zero for a body it struck) |
 
 The built-in `projectile-capture` scenario aims a rogue Earth-mass planet so
 that its periapsis lies on Jupiter's orbit and phases Jupiter to be a chosen
@@ -222,7 +222,9 @@ lag +6.0°: ejected    leaves at 6.6 km/s
 
 `nbody sweep` does the same over a grid of `(v∞, b)` and prints the map,
 with each outcome's share of the swept cross-section (the annulus from the
-smallest to the largest `b`, weighted by `2πb db`).
+smallest to the largest `b`, weighted by `2πb db`). The experiments are
+independent and run on every core at once, so the map above takes a third
+of the time it would on one (0.36 s against 1.16 s on four cores).
 
 ---
 
@@ -244,15 +246,22 @@ smallest to the largest `b`, weighted by `2πb db`).
   masses / years, km / kg / hours, pc / solar masses / Myr, ...). `G` can be
   overridden for textbook problems with `G = 1`.
 
-Measured on the presets (release build, defaults):
+Measured on the presets (release build, defaults, the error checked after
+every step):
 
-| scenario | integrator | step | run | max |ΔE/E| |
+| scenario | integrator | step | run | max \|ΔE/E\| |
 |----------|-----------|------|-----|------------|
 | Solar System, 9 bodies | Yoshida 4 | 0.0005 yr | 12 yr | 2e-11 |
 | figure-eight, G = 1 | PEFRL | 0.002 | 3 periods | 1.5e-12 |
-| Pythagorean problem (close encounters) | PEFRL, adaptive | ≤ 0.01 | t = 70 | 1e-8 |
-| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 120 yr | 2e-13 |
+| Pythagorean problem (close encounters) | PEFRL, adaptive | ≤ 0.01 | t = 70 | 3e-8 |
+| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 120 yr | 2.4e-12 |
 | Plummer cluster, 200 stars | leapfrog + Barnes–Hut θ = 0.5 | 0.002 Myr | 1 Myr | 1.3e-4 |
+
+The "max" that `nbody run` prints is the largest error among the moments
+it samples, which can miss the peak of a close encounter: 6.7e-9 for the
+Pythagorean problem, whose worst moment, 2.9e-8, comes at t = 15.8. The
+rogue planet's error peaks as it passes Jupiter, 32 years in, and is back
+to 2e-13 by the end of the run.
 
 Details and references are in [docs/physics.md](docs/physics.md).
 
@@ -485,10 +494,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * Mergers assume complete differentiation (densest material innermost).
 * The Barnes–Hut tree uses monopoles only and is rebuilt every evaluation.
   Native builds with nbody-core's `parallel` cargo feature traverse it on
-  every core from 256 bodies up: the CLI enables the feature, and a
-  workspace build (`cargo build --release`) gives it to `nbody-desktop` as
-  well; the web build never has it. The tree build, the direct kernel and
-  the web GUI are single-threaded.
+  every core from 256 bodies up, and run a sweep's experiments on every
+  core: the CLI enables the feature, and a workspace build (`cargo build
+  --release`) gives it to `nbody-desktop` as well; the web build never has
+  it. The tree build, the direct kernel, a single run and the web GUI are
+  single-threaded.
 * Adaptive stepping is global (one Δt for all bodies) and breaks exact
   symplecticity; use it for few-body encounters, not for long cluster runs.
 * The GUI runs the integration on the UI thread and caps the work per frame,
@@ -498,7 +508,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 147 unit tests and a doctest, among them:
+`cargo test --workspace` runs 151 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -569,11 +579,15 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   state at that moment: none while everything stays bound, the one planet
   thrown above its escape speed afterwards. The names the tracker reports
   (the nearest surface, the Hill sphere it is in) are copied only when they
-  change, not on every step of a run.
+  change, not on every step of a run. A body the projectile struck, whether
+  it was swallowed, did the swallowing or bounced, was reached at a gap of
+  zero, not at the last gap seen before the contact.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
-  swept range, whichever way round the range is given.
+  swept range, whichever way round the range is given; a sweep run on the
+  thread pool gives each cell the outcome that cell's experiment gives run
+  alone, and reports its progress once per experiment, in order.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
 * **Adaptive steps always advance the clock**, even in a head-on fall with
@@ -584,7 +598,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   what is left of each interval in one exact free-flight step and `step`
   declines, where an infinite step sent the clock to infinity and the body
   to NaN, and with `G = 0` a closing pair still bounds it through the
-  contact clamp.
+  contact clamp. An interval that is a whole number of steps (each of
+  `nbody run`'s 200 samples of the Solar System is 120) takes exactly that
+  many: the step that would leave the clock's rounding, a few parts in
+  10¹⁰ of a step, still to go is stretched to the end of the interval
+  instead of being followed by a step of its own.
 * **Shell:** an `add` whose `orbit=` cannot be placed leaves the system as
   it was; `sweep` builds its projectile from every option typed, taking the
   `vinf` and `b` ranges itself, so it runs on a scenario without a
@@ -635,5 +653,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the body editor flags the Moon as inside Earth's fluid, then rigid, Roche
   limit as it is moved inwards, a frame with nothing to bound an adaptive
   step flies a lone body straight on instead of taking an infinite step,
-  and "Add body" pressed twice numbers the second "New planet 2" while a
-  rename onto a name in use is refused, so the saved file reloads.
+  "Add body" pressed twice numbers the second "New planet 2" while a
+  rename onto a name in use is refused, so the saved file reloads, and a
+  body added with a radius is built as a scenario table builds it, in its
+  material's colour rather than a custom grey.

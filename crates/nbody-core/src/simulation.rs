@@ -91,6 +91,16 @@ pub fn clock_resolution(t: f64) -> f64 {
 /// [`Simulation::choose_dt`]) is cut to the time to contact itself.
 pub const CONTACT_STEP_FLOOR: f64 = 1e-3;
 
+/// A step towards the end of an interval that would leave less than this
+/// fraction of itself still to go is stretched to the end instead (see
+/// [`Simulation::step_toward`]). What it absorbs is the rounding the clock
+/// gathers step by step: a fixed-step run whose interval is a whole number
+/// of steps falls short of the end by a few parts in 10¹⁰ of a step, and
+/// would otherwise pay a whole step's force evaluations to cover that
+/// sliver. A part in a million of a step is far above that rounding and
+/// far below anything the integrator or the contact clamp could notice.
+pub const SLIVER: f64 = 1e-6;
+
 /// How far back from the end of the collision log a new bounce looks for
 /// an earlier bounce of the same pair to fold into (see
 /// [`Simulation::collisions`]): a few pairs can rest against each other at
@@ -385,18 +395,36 @@ impl Simulation {
     }
 
     /// Advance until the clock reaches `t_end` (the final step is shortened
-    /// so the end time is hit exactly).
+    /// so the end time is hit exactly); returns the number of steps.
     pub fn run_until(&mut self, t_end: f64) -> u64 {
         let mut n = 0;
-        while self.system.time < t_end {
-            let dt = self.choose_dt().min(t_end - self.system.time);
-            if dt <= 0.0 {
-                break;
-            }
-            self.step_with(dt);
+        while self.step_toward(t_end) > 0.0 {
             n += 1;
         }
         n
+    }
+
+    /// Take one step towards `t_end` and return its length, or take none
+    /// and return 0 once the clock is there. The step is the policy's
+    /// ([`choose_dt`](Self::choose_dt)), or what is left of the interval
+    /// when that is shorter, or when the policy's step would leave less than
+    /// [`SLIVER`] of itself to go: the clock's rounding then makes the last
+    /// step of an interval that is a whole number of steps fall short by a
+    /// few parts in 10¹⁰, and covering that sliver would cost a step of its
+    /// own (and be reported as the last step taken). An unbounded step is
+    /// the rest of the interval, which free motion covers exactly.
+    pub fn step_toward(&mut self, t_end: f64) -> f64 {
+        let left = t_end - self.system.time;
+        if left.is_nan() || left <= 0.0 {
+            return 0.0;
+        }
+        let dt = self.choose_dt();
+        if dt.is_nan() || dt <= 0.0 {
+            return 0.0; // a policy `validate` refuses; do not spin in place
+        }
+        let dt = if left - dt <= SLIVER * dt { left } else { dt };
+        self.step_with(dt);
+        dt
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
@@ -447,19 +475,10 @@ impl Simulation {
     /// `max_time` of simulation time has elapsed. Returns the outcome.
     pub fn run_projectile(&mut self, max_time: f64) -> Outcome {
         let t_end = self.system.time + max_time;
-        while self.system.time < t_end {
-            if let Some(t) = self.trackers.last() {
-                if t.outcome.is_terminal() {
-                    break;
-                }
-            } else {
+        while self.trackers.last().is_some_and(|t| !t.outcome.is_terminal()) {
+            if self.step_toward(t_end) <= 0.0 {
                 break;
             }
-            let dt = self.choose_dt().min(t_end - self.system.time);
-            if dt <= 0.0 {
-                break;
-            }
-            self.step_with(dt);
         }
         self.trackers.last().map(|t| t.outcome.clone()).unwrap_or(Outcome::Undetermined)
     }
@@ -746,8 +765,40 @@ mod tests {
         s.add(Body::uniform("A", Material::Rock, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
         s.add(Body::uniform("B", Material::Rock, 1.0, Vec3::X, Vec3::ZERO).unwrap());
         let cfg = SimulationConfig { timestep: adaptive(0.01, 2.0, 1.0), collisions: CollisionMode::None, ..Default::default() };
-        let mut sim = Simulation::new(s, cfg);
+        let mut sim = Simulation::new(s.clone(), cfg);
         assert_eq!(sim.choose_dt(), 1.0);
+
+        // A step of zero, set directly, is not taken over and over: the run stops.
+        let cfg = SimulationConfig { timestep: TimestepPolicy::fixed(0.0), collisions: CollisionMode::None, ..Default::default() };
+        let mut sim = Simulation::new(s, cfg);
+        assert_eq!((sim.run_until(1.0), sim.system.time), (0, 0.0));
+    }
+
+    /// `nbody run` stops at 200 sample times and the shell's `run` at 20,
+    /// in most fixed-step presets a whole number of steps apart. The clock's
+    /// rounding left the last step of such an interval a few parts in 10¹⁰
+    /// short of its end, and covering that sliver cost a step of its own
+    /// (57 of the solar-system preset's 24057 steps, three force
+    /// evaluations each) and was then reported as the last step taken.
+    /// Such a step is now stretched to the end; an interval that is not a
+    /// whole number of steps still ends on a shortened step, exactly there.
+    #[test]
+    fn intervals_of_whole_steps_take_no_sliver_steps() {
+        let built = crate::presets::preset("solar-system").unwrap().build().unwrap();
+        let duration = built.duration.unwrap();
+        let mut sim = built.into_simulation();
+        let dt = sim.config().timestep.nominal_dt();
+        let samples = 200;
+        assert_eq!(duration / (samples as f64 * dt), 120.0, "each sample is 120 whole steps");
+        for k in 1..=samples {
+            sim.run_until(duration * k as f64 / samples as f64);
+            assert!((sim.last_dt / dt - 1.0).abs() <= SLIVER, "sample {k}: last step {:e} of a step", sim.last_dt / dt);
+        }
+        assert_eq!((sim.steps, sim.system.time), (24_000, duration));
+        let t = sim.system.time;
+        assert_eq!(sim.run_until(t + 2.5 * dt), 3);
+        assert_eq!(sim.system.time, t + 2.5 * dt);
+        assert!((sim.last_dt / (0.5 * dt) - 1.0).abs() < 1e-9, "{}", sim.last_dt / dt);
     }
 
     /// Overlaps are only looked for at the end of a step, so a pair whose
