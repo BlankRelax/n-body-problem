@@ -851,6 +851,15 @@ impl SweepResult {
 }
 
 /// Run one projectile experiment per `(v_inf, b)` pair on a copy of `base`.
+///
+/// The experiments are independent, so with the crate's `parallel`
+/// feature (the CLI, and a workspace build of the desktop GUI) they run on
+/// rayon's thread pool, every core taking the next one as it finishes the
+/// last; without it (the web build) they run one after another. Each is the
+/// same computation either way, so the grid is the same. `progress` is
+/// called once per finished experiment with the count so far and the total,
+/// one call at a time and the count rising by one each call, from whichever
+/// thread finished it.
 pub fn sweep(
     base: &NBodySystem,
     config: &SimulationConfig,
@@ -858,31 +867,69 @@ pub fn sweep(
     impact_parameters: &[f64],
     v_infinities: &[f64],
     max_time: f64,
-    mut progress: Option<&mut dyn FnMut(usize, usize)>,
+    progress: Option<&mut (dyn FnMut(usize, usize) + Send)>,
 ) -> SweepResult {
-    let total = impact_parameters.len() * v_infinities.len();
-    let mut done = 0;
-    let mut grid = Vec::with_capacity(v_infinities.len());
-    for &v in v_infinities {
-        let mut row = Vec::with_capacity(impact_parameters.len());
-        for &b in impact_parameters {
-            let mut sim = Simulation::new(base.clone(), config.clone());
-            let mut spec = template.clone();
-            spec.v_infinity = v;
-            spec.impact_parameter = b;
-            let class = match sim.inject_projectile(&spec) {
-                Ok(_) => sim.run_projectile(max_time).class(),
-                Err(_) => OutcomeClass::Undetermined,
-            };
-            row.push(class);
-            done += 1;
-            if let Some(p) = progress.as_deref_mut() {
-                p(done, total);
-            }
+    let nb = impact_parameters.len();
+    let total = nb * v_infinities.len();
+    // Cell k is row k / nb (its v_inf) and column k % nb (its b).
+    let cell = |k: usize| {
+        let mut sim = Simulation::new(base.clone(), config.clone());
+        let mut spec = template.clone();
+        spec.v_infinity = v_infinities[k / nb];
+        spec.impact_parameter = impact_parameters[k % nb];
+        match sim.inject_projectile(&spec) {
+            Ok(_) => sim.run_projectile(max_time).class(),
+            Err(_) => OutcomeClass::Undetermined,
         }
-        grid.push(row);
-    }
+    };
+    let classes = run_cells(total, cell, progress);
+    let grid = (0..v_infinities.len()).map(|iv| classes[iv * nb..(iv + 1) * nb].to_vec()).collect();
     SweepResult { impact_parameters: impact_parameters.to_vec(), v_infinities: v_infinities.to_vec(), grid }
+}
+
+/// `cell(0)`, ..., `cell(total − 1)` in order, one after another.
+#[cfg(not(feature = "parallel"))]
+fn run_cells(
+    total: usize,
+    cell: impl Fn(usize) -> OutcomeClass,
+    mut progress: Option<&mut (dyn FnMut(usize, usize) + Send)>,
+) -> Vec<OutcomeClass> {
+    (0..total)
+        .map(|k| {
+            let class = cell(k);
+            if let Some(p) = progress.as_deref_mut() {
+                p(k + 1, total);
+            }
+            class
+        })
+        .collect()
+}
+
+/// `cell(0)`, ..., `cell(total − 1)` in order, computed on the thread pool.
+/// The count of finished cells and the call to `progress` share one lock,
+/// so the calls come one at a time with the count rising by one each.
+#[cfg(feature = "parallel")]
+fn run_cells(
+    total: usize,
+    cell: impl Fn(usize) -> OutcomeClass + Sync,
+    progress: Option<&mut (dyn FnMut(usize, usize) + Send)>,
+) -> Vec<OutcomeClass> {
+    use rayon::prelude::*;
+    let progress = std::sync::Mutex::new((0, progress));
+    (0..total)
+        .into_par_iter()
+        .map(|k| {
+            let class = cell(k);
+            // A callback that panicked has already lost its sweep; the count is still sound.
+            let mut guard = progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (done, p) = &mut *guard;
+            *done += 1;
+            if let Some(p) = p.as_deref_mut() {
+                p(*done, total);
+            }
+            class
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1091,6 +1138,41 @@ mod tests {
         // Repeated b values have no annuli to weigh: count them equally.
         let f = one_row(vec![5.0, 5.0], vec![Captured, Ejected]).cross_section_fractions()[0];
         assert_eq!(f, [0.5, 0.5, 0.0, 0.0]);
+    }
+
+    /// A sweep's experiments are independent, and with the `parallel`
+    /// feature (on in a workspace build) they run on the thread pool; the
+    /// grid must be what running each cell alone gives, in its place, and
+    /// the progress callback must hear of every experiment once, one call
+    /// at a time with the count rising by one, whichever thread finished it.
+    #[test]
+    fn a_sweep_is_its_experiments_run_one_by_one() {
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Pefrl,
+            timestep: TimestepPolicy::Adaptive { eta: 0.01, dt_min: 1e-6, dt_max: 0.05 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Physical,
+        };
+        let template = ProjectileSpec::new("p", SphericalStructure::uniform_with_mass(Material::Rock, 1e-9).unwrap(), 1.0, 0.0);
+        let (bs, vs) = ([0.0, 0.1, 0.2, 0.3, 0.4], [0.5, 1.0, 2.0]);
+        let total = bs.len() * vs.len();
+        let mut calls = Vec::new();
+        let mut progress = |done: usize, of: usize| calls.push((done, of));
+        let r = sweep(&s, &cfg, &template, &bs, &vs, 50.0, Some(&mut progress));
+        assert_eq!(calls, (1..=total).map(|k| (k, total)).collect::<Vec<_>>());
+        for (iv, &v) in vs.iter().enumerate() {
+            for (ib, &b) in bs.iter().enumerate() {
+                let mut sim = Simulation::new(s.clone(), cfg.clone());
+                sim.inject_projectile(&ProjectileSpec { v_infinity: v, impact_parameter: b, ..template.clone() }).unwrap();
+                assert_eq!(r.grid[iv][ib], sim.run_projectile(50.0).class(), "v = {v}, b = {b}");
+            }
+        }
+        let flat: Vec<OutcomeClass> = r.grid.concat();
+        assert!(flat.contains(&OutcomeClass::Merged) && flat.contains(&OutcomeClass::Ejected), "{:?}", r.grid);
+        // No impact parameters: one empty row per speed, as before.
+        assert_eq!(sweep(&s, &cfg, &template, &[], &vs, 50.0, None).grid, vec![Vec::<OutcomeClass>::new(); vs.len()]);
     }
 
     fn elements_from_launch(mu: f64, r: Vec3, v: Vec3) -> f64 {

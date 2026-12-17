@@ -222,7 +222,9 @@ lag +6.0°: ejected    leaves at 6.6 km/s
 
 `nbody sweep` does the same over a grid of `(v∞, b)` and prints the map,
 with each outcome's share of the swept cross-section (the annulus from the
-smallest to the largest `b`, weighted by `2πb db`).
+smallest to the largest `b`, weighted by `2πb db`). The experiments are
+independent and run on every core at once, so the map above takes a third
+of the time it would on one (0.36 s against 1.16 s on four cores).
 
 ---
 
@@ -485,10 +487,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * Mergers assume complete differentiation (densest material innermost).
 * The Barnes–Hut tree uses monopoles only and is rebuilt every evaluation.
   Native builds with nbody-core's `parallel` cargo feature traverse it on
-  every core from 256 bodies up: the CLI enables the feature, and a
-  workspace build (`cargo build --release`) gives it to `nbody-desktop` as
-  well; the web build never has it. The tree build, the direct kernel and
-  the web GUI are single-threaded.
+  every core from 256 bodies up, and run a sweep's experiments on every
+  core: the CLI enables the feature, and a workspace build (`cargo build
+  --release`) gives it to `nbody-desktop` as well; the web build never has
+  it. The tree build, the direct kernel, a single run and the web GUI are
+  single-threaded.
 * Adaptive stepping is global (one Δt for all bodies) and breaks exact
   symplecticity; use it for few-body encounters, not for long cluster runs.
 * The GUI runs the integration on the UI thread and caps the work per frame,
@@ -498,7 +501,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 148 unit tests and a doctest, among them:
+`cargo test --workspace` runs 149 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -573,7 +576,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
-  swept range, whichever way round the range is given.
+  swept range, whichever way round the range is given; a sweep run on the
+  thread pool gives each cell the outcome that cell's experiment gives run
+  alone, and reports its progress once per experiment, in order.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
 * **Adaptive steps always advance the clock**, even in a head-on fall with
