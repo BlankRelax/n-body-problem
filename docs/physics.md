@@ -72,8 +72,10 @@ dependent step breaks exact symplecticity (the map is no longer the flow of a
 fixed modified Hamiltonian), but for the few-body close encounters of
 projectile mode it is far better than a fixed step that is either wasteful
 far away or unresolved at periapsis. Measured on the `projectile-capture`
-preset (release build), the maximum |ΔE/E| over its 120-year run, capture
-included, is 2e-13 (README §4).
+preset (release build, the projectile followed for 120 years and the error
+checked after every step), the maximum |ΔE/E| is 2.4e-12, reached as the
+projectile passes Jupiter 32 years in and is captured; by the end of the
+run it is back to 2e-13 (README §4).
 
 The dynamical time is a pair quantity, `1/t² = G (m_i + m_j) / (r_ij² +
 ε²)^{3/2}`, and the direct force kernel has `(r_ij² + ε²)^{-3/2}` in hand for

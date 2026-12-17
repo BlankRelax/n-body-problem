@@ -246,15 +246,22 @@ of the time it would on one (0.36 s against 1.16 s on four cores).
   masses / years, km / kg / hours, pc / solar masses / Myr, ...). `G` can be
   overridden for textbook problems with `G = 1`.
 
-Measured on the presets (release build, defaults):
+Measured on the presets (release build, defaults, the error checked after
+every step):
 
-| scenario | integrator | step | run | max |ΔE/E| |
+| scenario | integrator | step | run | max \|ΔE/E\| |
 |----------|-----------|------|-----|------------|
 | Solar System, 9 bodies | Yoshida 4 | 0.0005 yr | 12 yr | 2e-11 |
 | figure-eight, G = 1 | PEFRL | 0.002 | 3 periods | 1.5e-12 |
-| Pythagorean problem (close encounters) | PEFRL, adaptive | ≤ 0.01 | t = 70 | 1e-8 |
-| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 120 yr | 2e-13 |
+| Pythagorean problem (close encounters) | PEFRL, adaptive | ≤ 0.01 | t = 70 | 3e-8 |
+| rogue planet past Jupiter | PEFRL, adaptive | ≤ 0.002 yr | 120 yr | 2.4e-12 |
 | Plummer cluster, 200 stars | leapfrog + Barnes–Hut θ = 0.5 | 0.002 Myr | 1 Myr | 1.3e-4 |
+
+The "max" that `nbody run` prints is the largest error among the moments
+it samples, which can miss the peak of a close encounter: 6.7e-9 for the
+Pythagorean problem, whose worst moment, 2.9e-8, comes at t = 15.8. The
+rogue planet's error peaks as it passes Jupiter, 32 years in, and is back
+to 2e-13 by the end of the run.
 
 Details and references are in [docs/physics.md](docs/physics.md).
 
