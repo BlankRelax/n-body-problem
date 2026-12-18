@@ -2309,9 +2309,10 @@ impl eframe::App for App {
 mod web {
     use super::App;
     use eframe::egui;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::js_sys::Promise;
 
     /// Class put on the host element while the simulator fills the page.
     const FILL_CLASS: &str = "nbody-fill";
@@ -2330,6 +2331,23 @@ mod web {
     thread_local! {
         /// One simulator per page: `start` tears down the one before it, `stop` tears it down on request.
         static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+        /// Counts the calls of `start` and `stop`, as they are made. The
+        /// work of a `start` runs later, on a microtask and then across
+        /// eframe's start-up, and a start whose number is no longer the
+        /// latest by then has been overtaken by a later call and gives way.
+        static CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Number a call of `start` or `stop`.
+    fn next_call() -> u64 {
+        CALLS.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        })
+    }
+
+    fn is_latest(call: u64) -> bool {
+        CALLS.with(|c| c.get() == call)
     }
 
     /// Take the canvas out of the container and the container's classes with it.
@@ -2337,6 +2355,14 @@ mod web {
         canvas.remove();
         let _ = container.class_list().remove_1(HOST_CLASS);
         let _ = container.class_list().remove_1(FILL_CLASS);
+    }
+
+    /// Take down the simulator that is running, if there is one.
+    fn teardown() {
+        if let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) {
+            running.runner.destroy();
+            detach(&running.canvas, &running.container);
+        }
     }
 
     fn document() -> Option<web_sys::Document> {
@@ -2398,15 +2424,30 @@ mod web {
     /// which case the container is left as it was found, so the page's own
     /// fallback text can take its place. A simulator already running on the
     /// page (from an earlier `start`) is stopped first.
+    ///
+    /// The work is done after the call returns, so a `stop()` or another
+    /// `start` made before the promise settles (a page left as soon as it
+    /// was entered, React's mount, unmount and mount again in development)
+    /// cancels this one: its promise resolves, nothing of it is left in the
+    /// container, and the later call has its way.
     #[wasm_bindgen]
-    pub async fn start(container: web_sys::HtmlElement) -> Result<(), JsValue> {
+    pub fn start(container: web_sys::HtmlElement) -> Promise {
         console_error_panic_hook::set_once();
-        stop();
+        // Numbered now, while the call is made: the body below waits for a
+        // microtask, and a `stop()` right after this call must still count.
+        let call = next_call();
+        wasm_bindgen_futures::future_to_promise(async move { start_in(container, call).await.map(|()| JsValue::UNDEFINED) })
+    }
+
+    async fn start_in(container: web_sys::HtmlElement, call: u64) -> Result<(), JsValue> {
+        if !is_latest(call) {
+            return Ok(()); // stopped, or started again, before this one began
+        }
+        teardown();
         let document = web_sys::window().ok_or("no window")?.document().ok_or("no document")?;
         let canvas: web_sys::HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
         canvas.set_class_name("nbody-canvas");
         canvas.set_attribute("aria-label", "N-body simulation: orbit view and controls")?;
-        container.class_list().add_1(HOST_CLASS)?;
         container.append_child(&canvas)?;
         let host = container.clone();
         let runner = eframe::WebRunner::new();
@@ -2421,13 +2462,16 @@ mod web {
                 }),
             )
             .await;
-        if let Err(e) = started {
-            // No WebGL2 (or no context): drop the listeners eframe had
-            // already installed and the canvas, and tell the caller.
+        if started.is_err() || !is_latest(call) {
+            // No WebGL2 (or no context), or a later call came while eframe
+            // started: drop the listeners eframe had already installed and
+            // the canvas, and leave the container's classes to whoever has
+            // it now. A failure is the caller's to hear of.
             runner.destroy();
-            detach(&canvas, &container);
-            return Err(e);
+            canvas.remove();
+            return started;
         }
+        container.class_list().add_1(HOST_CLASS)?;
         RUNNING.with(|r| *r.borrow_mut() = Some(Running { runner, canvas, container }));
         // eframe adds an off-screen <input> that relays keyboard input to the
         // canvas; give it a name so accessibility checks do not flag it.
@@ -2439,13 +2483,12 @@ mod web {
 
     /// Stop the simulator `start` started, if one is running: its event
     /// listeners, animation-frame loop, keyboard relay and WebGL context are
-    /// released and its canvas leaves the container. Does nothing otherwise.
+    /// released and its canvas leaves the container. A `start` whose promise
+    /// has not settled yet is cancelled. Does nothing otherwise.
     #[wasm_bindgen]
     pub fn stop() {
-        if let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) {
-            running.runner.destroy();
-            detach(&running.canvas, &running.container);
-        }
+        next_call();
+        teardown();
     }
 }
 
