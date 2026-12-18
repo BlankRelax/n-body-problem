@@ -369,7 +369,13 @@ a thousand of one; it matters for a stellar interloper. The tracker therefore
   any secondary (its energy is then dominated by that body's local well and
   its barycentric radial motion is meaningless);
 * declares **Captured** once it is past periapsis, clear of every secondary
-  and `ε < 0`: energy changes only in encounters, so it will come back;
+  and `ε < 0`: energy changes only in encounters, so it will come back.
+  `run_projectile` (and so `nbody projectile` and every sweep cell) stops
+  at that verdict; the GUI and the shell run on, and the tracker keeps
+  following the projectile, counting its orbits, keeping its elements
+  current and suspending the verdict again at each pass by a secondary,
+  so a later encounter can still eject it or merge it (only those two
+  verdicts end the tracking);
 * withholds that verdict after a hit-and-run bounce. The bounce turns the
   radial motion outward like a periapsis passage, but the projectile is
   then bound to the body it struck on an orbit whose periapsis lies inside

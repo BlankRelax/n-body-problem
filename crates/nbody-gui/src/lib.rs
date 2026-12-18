@@ -1502,11 +1502,30 @@ impl App {
         self.p_angle = dir.y.atan2(dir.x).to_degrees();
     }
 
+    /// The scenario's own projectile, while the panel's material is still
+    /// the one the panel was loaded with from it.
+    fn own_projectile(&self) -> Option<&ProjectileSpec> {
+        self.projectile_template.as_ref().filter(|t| *t.structure.dominant_material() == self.p_material)
+    }
+
+    /// The body the panel fires. A scenario's own projectile is fired as the
+    /// scenario builds it, layers and radius and all, as `nbody projectile`
+    /// and the shell fire it; a new mass rescales it homologously (densities
+    /// fixed, so every radius goes as M^(1/3)), as the body editor rescales
+    /// a body. Another material, or a scenario without a projectile, gives a
+    /// uniform sphere of the chosen material.
     fn projectile_structure(&self) -> Result<SphericalStructure, String> {
         if self.p_mass <= 0.0 {
             return Err("projectile mass must be positive".into());
         }
-        SphericalStructure::uniform_with_mass(self.p_material.clone(), self.p_mass * self.units.mass).map_err(|e| e.to_string())
+        let mass = self.p_mass * self.units.mass;
+        match self.own_projectile() {
+            // The mass shown has been through the display units and back.
+            Some(own) if (mass / own.structure.mass() - 1.0).abs() < 1e-12 => Ok(own.structure.clone()),
+            Some(own) => own.structure.scaled_to_mass(mass),
+            None => SphericalStructure::uniform_with_mass(self.p_material.clone(), mass),
+        }
+        .map_err(|e| e.to_string())
     }
 
     fn launch_from_spawn(&mut self) {
@@ -1560,6 +1579,11 @@ impl App {
             ui.small("An interloper arrives from infinity on the exact two-body hyperbola set by v∞ and the impact parameter b. The tracker then decides whether the system captures it, ejects it, or swallows it, and whether it kicked anyone else out.");
         }
         let (ul, ut, um) = (self.unit_spec.length.clone(), self.unit_spec.time.clone(), self.mass_unit(true));
+        // What the scenario's own projectile is made of, while it is the one fired.
+        let own = self.own_projectile().and_then(|_| self.projectile_structure().ok()).map(|s| {
+            let layers: Vec<&str> = s.layers().iter().map(|l| l.material.name()).collect();
+            format!("{}, radius {}", layers.join(" under "), self.fmt_len(s.radius()))
+        });
         egui::Grid::new("proj").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("name");
             ui.text_edit_singleline(&mut self.p_name);
@@ -1578,6 +1602,12 @@ impl App {
             ui.label("material");
             Self::material_combo(ui, "pmat", &mut self.p_material);
             ui.end_row();
+            if let Some(own) = &own {
+                ui.label("structure");
+                ui.label(own.as_str())
+                    .on_hover_text("the scenario's own projectile, as the scenario builds it; another material makes a uniform sphere");
+                ui.end_row();
+            }
             ui.label(if from_point { "heading [°]" } else { "approach direction [°]" });
             ui.add(egui::DragValue::new(&mut self.p_angle).speed(1.0))
                 .on_hover_text("direction of the velocity, in the x-y plane, anticlockwise from +x");
@@ -2309,9 +2339,10 @@ impl eframe::App for App {
 mod web {
     use super::App;
     use eframe::egui;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::js_sys::Promise;
 
     /// Class put on the host element while the simulator fills the page.
     const FILL_CLASS: &str = "nbody-fill";
@@ -2330,6 +2361,23 @@ mod web {
     thread_local! {
         /// One simulator per page: `start` tears down the one before it, `stop` tears it down on request.
         static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+        /// Counts the calls of `start` and `stop`, as they are made. The
+        /// work of a `start` runs later, on a microtask and then across
+        /// eframe's start-up, and a start whose number is no longer the
+        /// latest by then has been overtaken by a later call and gives way.
+        static CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Number a call of `start` or `stop`.
+    fn next_call() -> u64 {
+        CALLS.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        })
+    }
+
+    fn is_latest(call: u64) -> bool {
+        CALLS.with(|c| c.get() == call)
     }
 
     /// Take the canvas out of the container and the container's classes with it.
@@ -2337,6 +2385,14 @@ mod web {
         canvas.remove();
         let _ = container.class_list().remove_1(HOST_CLASS);
         let _ = container.class_list().remove_1(FILL_CLASS);
+    }
+
+    /// Take down the simulator that is running, if there is one.
+    fn teardown() {
+        if let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) {
+            running.runner.destroy();
+            detach(&running.canvas, &running.container);
+        }
     }
 
     fn document() -> Option<web_sys::Document> {
@@ -2398,15 +2454,30 @@ mod web {
     /// which case the container is left as it was found, so the page's own
     /// fallback text can take its place. A simulator already running on the
     /// page (from an earlier `start`) is stopped first.
+    ///
+    /// The work is done after the call returns, so a `stop()` or another
+    /// `start` made before the promise settles (a page left as soon as it
+    /// was entered, React's mount, unmount and mount again in development)
+    /// cancels this one: its promise resolves, nothing of it is left in the
+    /// container, and the later call has its way.
     #[wasm_bindgen]
-    pub async fn start(container: web_sys::HtmlElement) -> Result<(), JsValue> {
+    pub fn start(container: web_sys::HtmlElement) -> Promise {
         console_error_panic_hook::set_once();
-        stop();
+        // Numbered now, while the call is made: the body below waits for a
+        // microtask, and a `stop()` right after this call must still count.
+        let call = next_call();
+        wasm_bindgen_futures::future_to_promise(async move { start_in(container, call).await.map(|()| JsValue::UNDEFINED) })
+    }
+
+    async fn start_in(container: web_sys::HtmlElement, call: u64) -> Result<(), JsValue> {
+        if !is_latest(call) {
+            return Ok(()); // stopped, or started again, before this one began
+        }
+        teardown();
         let document = web_sys::window().ok_or("no window")?.document().ok_or("no document")?;
         let canvas: web_sys::HtmlCanvasElement = document.create_element("canvas")?.dyn_into()?;
         canvas.set_class_name("nbody-canvas");
         canvas.set_attribute("aria-label", "N-body simulation: orbit view and controls")?;
-        container.class_list().add_1(HOST_CLASS)?;
         container.append_child(&canvas)?;
         let host = container.clone();
         let runner = eframe::WebRunner::new();
@@ -2421,13 +2492,16 @@ mod web {
                 }),
             )
             .await;
-        if let Err(e) = started {
-            // No WebGL2 (or no context): drop the listeners eframe had
-            // already installed and the canvas, and tell the caller.
+        if started.is_err() || !is_latest(call) {
+            // No WebGL2 (or no context), or a later call came while eframe
+            // started: drop the listeners eframe had already installed and
+            // the canvas, and leave the container's classes to whoever has
+            // it now. A failure is the caller's to hear of.
             runner.destroy();
-            detach(&canvas, &container);
-            return Err(e);
+            canvas.remove();
+            return started;
         }
+        container.class_list().add_1(HOST_CLASS)?;
         RUNNING.with(|r| *r.borrow_mut() = Some(Running { runner, canvas, container }));
         // eframe adds an off-screen <input> that relays keyboard input to the
         // canvas; give it a name so accessibility checks do not flag it.
@@ -2439,13 +2513,12 @@ mod web {
 
     /// Stop the simulator `start` started, if one is running: its event
     /// listeners, animation-frame loop, keyboard relay and WebGL context are
-    /// released and its canvas leaves the container. Does nothing otherwise.
+    /// released and its canvas leaves the container. A `start` whose promise
+    /// has not settled yet is cancelled. Does nothing otherwise.
     #[wasm_bindgen]
     pub fn stop() {
-        if let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) {
-            running.runner.destroy();
-            detach(&running.canvas, &running.container);
-        }
+        next_call();
+        teardown();
     }
 }
 
@@ -2974,6 +3047,98 @@ mod tests {
         );
         assert!(shown.contains(&expected), "{expected:?} not in {shown:?}");
         assert!(shown.contains("Coriolis") && shown.contains("2020 XL5"), "{shown:?}");
+    }
+
+    /// A launch from a point slower than the escape speed is a bound orbit
+    /// from the start. The projectile panel must go on following it: lobbed
+    /// up from a star on an orbit whose periapsis lies inside it, the rock
+    /// falls back and is swallowed, where the panel kept saying "BOUND
+    /// ORBIT" over a body that no longer existed.
+    #[test]
+    fn projectile_panel_follows_a_bound_launch_to_its_end() {
+        let mut app = App::new();
+        app.clear_all();
+        let star = Body::uniform("Star", Material::Plasma, nbody_core::units::M_SUN, Vec3::ZERO, Vec3::ZERO).expect("body");
+        let r = star.radius();
+        app.sim.system.add(star.with_kind(BodyKind::Star));
+        app.sim.reset_baseline();
+        (app.adaptive, app.eta, app.fixed_dt) = (true, 0.01, 1e-4);
+        app.apply_timestep();
+        app.spawn = Some(Vec3::new(2.0 * r, 0.0, 0.0));
+        app.p_v_inf = 0.5 * app.reference_speed(Vec3::new(2.0 * r, 0.0, 0.0)) / app.units.velocity();
+        app.p_angle = 10.0;
+        app.launch_from_spawn();
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out).join("\n")
+        };
+        assert!(panel(&mut app).contains("Projectile: BOUND ORBIT"));
+        for _ in 0..10 {
+            app.advance_frame(1.0 / 60.0);
+        }
+        assert_eq!(app.sim.system.len(), 1, "{:?}", app.sim.collisions);
+        let shown = panel(&mut app);
+        assert!(shown.contains("Projectile: MERGED") && shown.contains("absorbed by Star"), "{shown}");
+    }
+
+    /// The panel fires a scenario's own projectile as the scenario builds
+    /// it, as `nbody projectile` and the shell do: Theia with its iron core,
+    /// 3300 km across, not a uniform ball of rock of its mass, 3622 km,
+    /// whose bounce and fall-back came out different, and the rogue planet
+    /// as an Earth, not a ball of iron (the material carrying most of its
+    /// mass) 5658 km across. A new mass rescales it, layers and all, as the
+    /// body editor rescales a body; another material makes a uniform sphere
+    /// of that material, and choosing the first one again brings it back.
+    #[test]
+    fn the_panel_launches_the_scenarios_own_projectile() {
+        let mut app = App::new();
+        let run = |app: &App, spec: &ProjectileSpec| {
+            let mut sim = Simulation::new(app.sim.system.clone(), app.sim.config().clone());
+            sim.inject_projectile(spec).expect("launched");
+            let outcome = sim.run_projectile(app.p_max_time * app.units.time);
+            (outcome.class(), sim.collisions)
+        };
+        for preset in ["giant-impact", "projectile-capture"] {
+            app.load_scenario(presets::preset(preset).expect("preset"), preset.into());
+            let template = app.projectile_template.clone().expect("a [projectile]");
+            let spec = app.projectile_spec().expect("spec");
+            assert_eq!(spec.structure, template.structure, "{preset}");
+            let ((ours, our_log), (theirs, their_log)) = (run(&app, &spec), run(&app, &template));
+            assert_eq!(ours, theirs, "{preset}");
+            assert_eq!(our_log.len(), their_log.len(), "{preset}: {our_log:?}");
+            for (a, b) in our_log.iter().zip(&their_log) {
+                assert_eq!(a.outcome, b.outcome, "{preset}");
+                assert!((a.time / b.time - 1.0).abs() < 1e-9, "{preset}: {} s against {} s", a.time, b.time);
+            }
+        }
+        // Theia, twice the mass: the same layers, each radius 2^(1/3) times larger.
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "giant-impact".into());
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out)
+        };
+        assert!(panel(&mut app).iter().any(|t| t == "iron under rock, radius 3300 km"), "{:?}", panel(&mut app));
+        let theia = app.projectile_structure().expect("structure");
+        assert_eq!(theia.layers().len(), 2);
+        app.p_mass *= 2.0;
+        let heavier = app.projectile_structure().expect("structure");
+        assert_eq!(heavier.layers().len(), 2);
+        assert!((heavier.mass() / theia.mass() - 2.0).abs() < 1e-12);
+        assert!((heavier.radius() / theia.radius() - 2f64.cbrt()).abs() < 1e-12);
+        let own = app.p_material.clone();
+        app.p_material = Material::Ice;
+        let ice = app.projectile_structure().expect("structure");
+        assert_eq!((ice.layers().len(), ice.surface_material()), (1, &Material::Ice));
+        assert!((ice.mass() / heavier.mass() - 1.0).abs() < 1e-12);
+        assert!(!panel(&mut app).iter().any(|t| t == "structure"));
+        app.p_material = own;
+        assert_eq!(app.projectile_structure().expect("structure"), heavier);
     }
 
     /// The body editor's stability line gives the fluid Roche limit and the
