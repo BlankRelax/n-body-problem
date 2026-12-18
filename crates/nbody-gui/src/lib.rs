@@ -2976,6 +2976,41 @@ mod tests {
         assert!(shown.contains("Coriolis") && shown.contains("2020 XL5"), "{shown:?}");
     }
 
+    /// A launch from a point slower than the escape speed is a bound orbit
+    /// from the start. The projectile panel must go on following it: lobbed
+    /// up from a star on an orbit whose periapsis lies inside it, the rock
+    /// falls back and is swallowed, where the panel kept saying "BOUND
+    /// ORBIT" over a body that no longer existed.
+    #[test]
+    fn projectile_panel_follows_a_bound_launch_to_its_end() {
+        let mut app = App::new();
+        app.clear_all();
+        let star = Body::uniform("Star", Material::Plasma, nbody_core::units::M_SUN, Vec3::ZERO, Vec3::ZERO).expect("body");
+        let r = star.radius();
+        app.sim.system.add(star.with_kind(BodyKind::Star));
+        app.sim.reset_baseline();
+        (app.adaptive, app.eta, app.fixed_dt) = (true, 0.01, 1e-4);
+        app.apply_timestep();
+        app.spawn = Some(Vec3::new(2.0 * r, 0.0, 0.0));
+        app.p_v_inf = 0.5 * app.reference_speed(Vec3::new(2.0 * r, 0.0, 0.0)) / app.units.velocity();
+        app.p_angle = 10.0;
+        app.launch_from_spawn();
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out).join("\n")
+        };
+        assert!(panel(&mut app).contains("Projectile: BOUND ORBIT"));
+        for _ in 0..10 {
+            app.advance_frame(1.0 / 60.0);
+        }
+        assert_eq!(app.sim.system.len(), 1, "{:?}", app.sim.collisions);
+        let shown = panel(&mut app);
+        assert!(shown.contains("Projectile: MERGED") && shown.contains("absorbed by Star"), "{shown}");
+    }
+
     /// The body editor's stability line gives the fluid Roche limit and the
     /// sphere of influence as well, and flags a body inside a Roche limit:
     /// nothing for the Moon where it is, the fluid flag between the two

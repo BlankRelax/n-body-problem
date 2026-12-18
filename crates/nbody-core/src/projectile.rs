@@ -49,7 +49,9 @@
 //!   lies inside that body, so the verdict is withheld (phase *rebounding*)
 //!   and the fall-back is followed to the re-impact, which normally merges
 //!   the pair; a rebound that leaves it unbound from that body is judged by
-//!   the ordinary rules;
+//!   the ordinary rules. A run that goes on past the verdict (the GUI, the
+//!   shell) still has the projectile followed: its orbits are counted, its
+//!   elements kept current, and a later encounter can eject it or merge it;
 //! * **Merged** when a collision absorbed it into another body;
 //! * which original members, if any, were themselves unbound by the visit.
 
@@ -356,6 +358,11 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// The experiment has its verdict (captured, ejected or merged), so a
+    /// run after one can stop: [`Simulation::run_projectile`] does, and so
+    /// does every cell of a [`sweep`]. Only a merger or an ejection ends
+    /// the tracking, though; a captured projectile is still followed (see
+    /// [`ProjectileTracker::update`]).
     pub fn is_terminal(&self) -> bool {
         matches!(self, Outcome::Captured { .. } | Outcome::Ejected { .. } | Outcome::Merged { .. })
     }
@@ -546,8 +553,16 @@ impl ProjectileTracker {
 
     /// Refresh the tracker from the current system state and any collision
     /// events that happened during the last step.
+    ///
+    /// A merger or an escape ends the flight and the tracker with it; a
+    /// capture does not. [`Simulation::run_projectile`] stops at the capture
+    /// verdict, but the GUI and the shell run on, and a captured projectile
+    /// is still flying: its orbits are counted, its elements and closest
+    /// approaches kept current, the verdict is suspended again while it
+    /// passes a secondary, and a later encounter or impact can eject it or
+    /// merge it.
     pub fn update(&mut self, system: &NBodySystem, events: &[CollisionEvent]) -> &Outcome {
-        if self.outcome.is_terminal() {
+        if matches!(self.outcome, Outcome::Merged { .. } | Outcome::Ejected { .. }) {
             return &self.outcome;
         }
         for e in events {
@@ -1307,5 +1322,68 @@ mod tests {
         sim.run_projectile(max_t);
         let t = &sim.trackers[0];
         assert_eq!((t.bounces, t.closest_body.clone()), (1, Some(("Proto-Earth".to_string(), 0.0))));
+    }
+
+    /// A capture is a verdict, not the end of the flight: `run_projectile`
+    /// stops there, but the GUI and the shell run on, and the tracker must
+    /// go on following the projectile. It stopped at the verdict, so the
+    /// rogue planet Jupiter captures was reported on its capture-time orbit
+    /// with "0 full orbits" for ever after, and a launch already bound
+    /// (called a bound orbit at once) kept that verdict after it had fallen
+    /// into the body it was thrown from.
+    #[test]
+    fn a_captured_projectile_is_still_followed() {
+        let built = crate::presets::projectile_capture().build().unwrap();
+        let (spec, max_t) = (built.projectile.clone().unwrap(), built.projectile_max_time.unwrap());
+        let year = built.units.time;
+        let mut sim = built.into_simulation();
+        sim.inject_projectile(&spec).unwrap();
+        let Outcome::Captured { orbits: 0, elements: at_capture } = sim.run_projectile(max_t) else {
+            panic!("{:?}", sim.trackers[0].outcome)
+        };
+        let energy_at_capture = sim.trackers[0].specific_energy;
+        // A 13-year orbit that crosses Jupiter's: a century and a half of
+        // orbits counted and passes by Jupiter, during which the verdict is
+        // suspended, with the elements kept current between them.
+        let t_end = sim.system.time + 150.0 * year;
+        let (mut orbits, mut encounters, mut last) = (0, 0, at_capture);
+        while sim.system.time < t_end {
+            sim.step();
+            let t = &sim.trackers[0];
+            match &t.outcome {
+                Outcome::Captured { orbits: n, elements } => {
+                    assert_eq!(*n, t.apoapsis_passages);
+                    assert_eq!(Some(*elements), t.current_elements(&sim.system), "the orbit it is on now");
+                    (orbits, last) = (*n, *elements);
+                }
+                Outcome::InFlight { phase: Phase::Encounter } => encounters += 1,
+                other => panic!("{other:?} at t = {} yr", sim.system.time / year),
+            }
+        }
+        assert!(orbits >= 8, "{orbits} orbits in 150 years");
+        assert!(encounters > 0);
+        assert!((last.elements.a / at_capture.elements.a - 1.0).abs() > 0.01, "{} vs {}", last.elements.a, at_capture.elements.a);
+        let t = &sim.trackers[0];
+        let now = specific_energy_relative(&sim.system, sim.system.index_of(t.id).unwrap()).unwrap().0;
+        assert_eq!(t.specific_energy, now);
+        assert_ne!(t.specific_energy, energy_at_capture);
+
+        // Lobbed up from a body below its escape speed, on an orbit whose
+        // periapsis lies inside it: bound at once, then back down onto it.
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Leapfrog,
+            timestep: TimestepPolicy::Adaptive { eta: 0.01, dt_min: 1e-7, dt_max: 0.05 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Physical,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-6).unwrap();
+        sim.inject_projectile_at("lob", rock, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.3, 0.05, 0.0)).unwrap();
+        assert!(matches!(sim.trackers[0].outcome, Outcome::Captured { .. }), "{:?}", sim.trackers[0].outcome);
+        sim.advance(10.0);
+        assert_eq!(sim.system.len(), 1);
+        assert!(matches!(&sim.trackers[0].outcome, Outcome::Merged { into, .. } if into == "M"), "{:?}", sim.trackers[0].outcome);
     }
 }

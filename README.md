@@ -197,7 +197,7 @@ and reports
 
 | verdict | meaning |
 |---------|---------|
-| **captured** | bound (ε < 0) after passing periapsis and clearing three Hill radii of every planet; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact |
+| **captured** | bound (ε < 0) after passing periapsis and clearing three Hill radii of every planet; the osculating orbit is printed. A hit-and-run bounce is not a capture: the projectile is followed back down to its re-impact. The GUI and the shell run on past the verdict and keep following a captured projectile: its orbits are counted, its orbit kept current, and a later encounter can still eject it or merge it |
 | **ejected** | unbound and receding past its start distance; the outgoing `v∞` and deflection are printed |
 | **merged** | absorbed by a body (the collision log says which, at what speed and angle) |
 | plus | any original body that the visit left unbound, and how close it came to any surface (zero for a body it struck) |
@@ -508,7 +508,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 151 unit tests and a doctest, among them:
+`cargo test --workspace` runs 153 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -583,7 +583,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   it was swallowed, did the swallowing or bounced, was reached at a gap of
   zero, not at the last gap seen before the contact.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
-  +4.5° ejects.
+  +4.5° ejects. A capture ends `run_projectile` but not the tracking: the
+  rogue planet's orbits are counted after it (11 in the next 150 years)
+  and its reported orbit is the one it is on, a = 5.5 au at the capture
+  and 7.5 au after later passes by Jupiter, and a rock lobbed up from a
+  body below the escape speed, bound from the start, is reported merged
+  when it falls back.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
   swept range, whichever way round the range is given; a sweep run on the
   thread pool gives each cell the outcome that cell's experiment gives run
@@ -656,4 +661,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   "Add body" pressed twice numbers the second "New planet 2" while a
   rename onto a name in use is refused, so the saved file reloads, and a
   body added with a radius is built as a scenario table builds it, in its
-  material's colour rather than a custom grey.
+  material's colour rather than a custom grey, and the projectile panel
+  follows a launch that is bound from the start until it falls back into
+  its star, where it kept saying "BOUND ORBIT".
