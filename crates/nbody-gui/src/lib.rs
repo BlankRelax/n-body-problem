@@ -1502,11 +1502,30 @@ impl App {
         self.p_angle = dir.y.atan2(dir.x).to_degrees();
     }
 
+    /// The scenario's own projectile, while the panel's material is still
+    /// the one the panel was loaded with from it.
+    fn own_projectile(&self) -> Option<&ProjectileSpec> {
+        self.projectile_template.as_ref().filter(|t| *t.structure.dominant_material() == self.p_material)
+    }
+
+    /// The body the panel fires. A scenario's own projectile is fired as the
+    /// scenario builds it, layers and radius and all, as `nbody projectile`
+    /// and the shell fire it; a new mass rescales it homologously (densities
+    /// fixed, so every radius goes as M^(1/3)), as the body editor rescales
+    /// a body. Another material, or a scenario without a projectile, gives a
+    /// uniform sphere of the chosen material.
     fn projectile_structure(&self) -> Result<SphericalStructure, String> {
         if self.p_mass <= 0.0 {
             return Err("projectile mass must be positive".into());
         }
-        SphericalStructure::uniform_with_mass(self.p_material.clone(), self.p_mass * self.units.mass).map_err(|e| e.to_string())
+        let mass = self.p_mass * self.units.mass;
+        match self.own_projectile() {
+            // The mass shown has been through the display units and back.
+            Some(own) if (mass / own.structure.mass() - 1.0).abs() < 1e-12 => Ok(own.structure.clone()),
+            Some(own) => own.structure.scaled_to_mass(mass),
+            None => SphericalStructure::uniform_with_mass(self.p_material.clone(), mass),
+        }
+        .map_err(|e| e.to_string())
     }
 
     fn launch_from_spawn(&mut self) {
@@ -1560,6 +1579,11 @@ impl App {
             ui.small("An interloper arrives from infinity on the exact two-body hyperbola set by v∞ and the impact parameter b. The tracker then decides whether the system captures it, ejects it, or swallows it, and whether it kicked anyone else out.");
         }
         let (ul, ut, um) = (self.unit_spec.length.clone(), self.unit_spec.time.clone(), self.mass_unit(true));
+        // What the scenario's own projectile is made of, while it is the one fired.
+        let own = self.own_projectile().and_then(|_| self.projectile_structure().ok()).map(|s| {
+            let layers: Vec<&str> = s.layers().iter().map(|l| l.material.name()).collect();
+            format!("{}, radius {}", layers.join(" under "), self.fmt_len(s.radius()))
+        });
         egui::Grid::new("proj").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("name");
             ui.text_edit_singleline(&mut self.p_name);
@@ -1578,6 +1602,12 @@ impl App {
             ui.label("material");
             Self::material_combo(ui, "pmat", &mut self.p_material);
             ui.end_row();
+            if let Some(own) = &own {
+                ui.label("structure");
+                ui.label(own.as_str())
+                    .on_hover_text("the scenario's own projectile, as the scenario builds it; another material makes a uniform sphere");
+                ui.end_row();
+            }
             ui.label(if from_point { "heading [°]" } else { "approach direction [°]" });
             ui.add(egui::DragValue::new(&mut self.p_angle).speed(1.0))
                 .on_hover_text("direction of the velocity, in the x-y plane, anticlockwise from +x");
@@ -3052,6 +3082,63 @@ mod tests {
         assert_eq!(app.sim.system.len(), 1, "{:?}", app.sim.collisions);
         let shown = panel(&mut app);
         assert!(shown.contains("Projectile: MERGED") && shown.contains("absorbed by Star"), "{shown}");
+    }
+
+    /// The panel fires a scenario's own projectile as the scenario builds
+    /// it, as `nbody projectile` and the shell do: Theia with its iron core,
+    /// 3300 km across, not a uniform ball of rock of its mass, 3622 km,
+    /// whose bounce and fall-back came out different, and the rogue planet
+    /// as an Earth, not a ball of iron (the material carrying most of its
+    /// mass) 5658 km across. A new mass rescales it, layers and all, as the
+    /// body editor rescales a body; another material makes a uniform sphere
+    /// of that material, and choosing the first one again brings it back.
+    #[test]
+    fn the_panel_launches_the_scenarios_own_projectile() {
+        let mut app = App::new();
+        let run = |app: &App, spec: &ProjectileSpec| {
+            let mut sim = Simulation::new(app.sim.system.clone(), app.sim.config().clone());
+            sim.inject_projectile(spec).expect("launched");
+            let outcome = sim.run_projectile(app.p_max_time * app.units.time);
+            (outcome.class(), sim.collisions)
+        };
+        for preset in ["giant-impact", "projectile-capture"] {
+            app.load_scenario(presets::preset(preset).expect("preset"), preset.into());
+            let template = app.projectile_template.clone().expect("a [projectile]");
+            let spec = app.projectile_spec().expect("spec");
+            assert_eq!(spec.structure, template.structure, "{preset}");
+            let ((ours, our_log), (theirs, their_log)) = (run(&app, &spec), run(&app, &template));
+            assert_eq!(ours, theirs, "{preset}");
+            assert_eq!(our_log.len(), their_log.len(), "{preset}: {our_log:?}");
+            for (a, b) in our_log.iter().zip(&their_log) {
+                assert_eq!(a.outcome, b.outcome, "{preset}");
+                assert!((a.time / b.time - 1.0).abs() < 1e-9, "{preset}: {} s against {} s", a.time, b.time);
+            }
+        }
+        // Theia, twice the mass: the same layers, each radius 2^(1/3) times larger.
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "giant-impact".into());
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out)
+        };
+        assert!(panel(&mut app).iter().any(|t| t == "iron under rock, radius 3300 km"), "{:?}", panel(&mut app));
+        let theia = app.projectile_structure().expect("structure");
+        assert_eq!(theia.layers().len(), 2);
+        app.p_mass *= 2.0;
+        let heavier = app.projectile_structure().expect("structure");
+        assert_eq!(heavier.layers().len(), 2);
+        assert!((heavier.mass() / theia.mass() - 2.0).abs() < 1e-12);
+        assert!((heavier.radius() / theia.radius() - 2f64.cbrt()).abs() < 1e-12);
+        let own = app.p_material.clone();
+        app.p_material = Material::Ice;
+        let ice = app.projectile_structure().expect("structure");
+        assert_eq!((ice.layers().len(), ice.surface_material()), (1, &Material::Ice));
+        assert!((ice.mass() / heavier.mass() - 1.0).abs() < 1e-12);
+        assert!(!panel(&mut app).iter().any(|t| t == "structure"));
+        app.p_material = own;
+        assert_eq!(app.projectile_structure().expect("structure"), heavier);
     }
 
     /// The body editor's stability line gives the fluid Roche limit and the

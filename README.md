@@ -439,14 +439,16 @@ save my_system.toml
 * **Right panel:** projectile mode. Either an arrival from infinity (set
   `v∞`, `b`, mass, material, approach direction and which side of the
   system to pass on; the two-body periapsis and deflection are predicted
-  live) or, with "aim by clicking" ticked, a launch from a point you click
-  on the view: drag from there to aim and fire, the drag's length setting
-  the speed (100 px = the local escape speed), with the predicted conic
-  drawn as you aim. "Launch" injects it and runs; the verdict (captured /
-  bound, ejected / escaped, merged), closest approach, closest miss
-  distance, energy history and any displaced bodies update as it flies.
-  The outcome sweep runs a grid of from-infinity experiments on a copy of
-  the system.
+  live; a scenario's own projectile is fired as the scenario builds it,
+  layers and radius and all, rescaled if its mass is changed, until
+  another material makes it a uniform sphere) or, with "aim by clicking"
+  ticked, a launch from a point you click on the view: drag from there to
+  aim and fire, the drag's length setting the speed (100 px = the local
+  escape speed), with the predicted conic drawn as you aim. "Launch"
+  injects it and runs; the verdict (captured / bound, ejected / escaped,
+  merged), closest approach, closest miss distance, energy history and
+  any displaced bodies update as it flies. The outcome sweep runs a grid
+  of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
   of energy / momentum / angular momentum, an energy-error sparkline and the
   event log (collisions, launches).
@@ -512,7 +514,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 153 unit tests and a doctest, among them:
+`cargo test --workspace` runs 154 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -665,6 +667,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   "Add body" pressed twice numbers the second "New planet 2" while a
   rename onto a name in use is refused, so the saved file reloads, and a
   body added with a radius is built as a scenario table builds it, in its
-  material's colour rather than a custom grey, and the projectile panel
+  material's colour rather than a custom grey, the projectile panel
   follows a launch that is bound from the start until it falls back into
-  its star, where it kept saying "BOUND ORBIT".
+  its star, where it kept saying "BOUND ORBIT", and it fires a scenario's
+  own projectile as the scenario builds it: Theia with its iron core,
+  3300 km across, bounces and falls back as `nbody projectile` has it,
+  where the panel fired a uniform ball of rock 3622 km across.
