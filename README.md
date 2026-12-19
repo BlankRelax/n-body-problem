@@ -514,7 +514,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 154 unit tests and a doctest, among them:
+`cargo test --workspace` runs 155 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -580,7 +580,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   km/day), so `nbody run` and `nbody projectile` work on a `--save`d file.
 * **Projectile energy** is the two-body relative energy: a projectile half
   as massive as its target starts with ε = ½ v∞² exactly, the energy of the
-  elements the tracker reports.
+  elements the tracker reports. A launch from inside a planet's Hill
+  sphere, where no verdict is given until it is clear, keeps its launch
+  energy as the one it started with: that energy was taken again at every
+  step of the opening encounter, so the Δε an escape reports left out the
+  exchange with the planet it was thrown from.
 * The bodies a visit unbound are worked out when a report asks, from the
   state at that moment: none while everything stays bound, the one planet
   thrown above its escape speed afterwards. The names the tracker reports
