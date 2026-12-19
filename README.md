@@ -456,6 +456,10 @@ save my_system.toml
   click to select (the selected body's osculating orbit is drawn), space to
   run/pause, F to fit, Delete to remove, F11 for full screen; in aim mode,
   click places the launch point, drag fires, shift-drag pans, Esc clears.
+  Until you pan, zoom or tilt it, the view is fitted again whenever the
+  canvas changes size (a side panel toggled, the window resized, full
+  screen), so the picture fills what it is given; a view you have shaped
+  keeps its scale and centre until Fit view.
 
 ---
 
@@ -514,7 +518,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 155 unit tests and a doctest, among them:
+`cargo test --workspace` runs 156 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -676,4 +680,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   its star, where it kept saying "BOUND ORBIT", and it fires a scenario's
   own projectile as the scenario builds it: Theia with its iron core,
   3300 km across, bounces and falls back as `nbody projectile` has it,
-  where the panel fired a uniform ball of rock 3622 km across.
+  where the panel fired a uniform ball of rock 3622 km across, and a view
+  the user has not shaped is fitted again when the canvas changes size (a
+  side panel toggled, the window resized, full screen on the web, where
+  the picture stayed the size it was, lost in the middle of the screen),
+  while one they have zoomed or panned keeps its scale and centre through
+  a resize until Fit view starts afresh.
