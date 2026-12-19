@@ -237,6 +237,10 @@ pub struct App {
     view: View,
     /// Size of the orbit view on the last frame, points.
     canvas_size: Vec2,
+    /// The user has panned, zoomed or tilted the view since it was last
+    /// fitted. Until they do, a canvas that changes size (the window, a
+    /// side panel, full screen on the web) gets the view fitted again.
+    view_touched: bool,
     follow: Option<BodyId>,
     show_labels: bool,
     show_trails: bool,
@@ -347,6 +351,7 @@ impl App {
             lagging: false,
             view: View { center: Vec3::ZERO, scale: 1.0, yaw: 0.0, frame_yaw: 0.0, pitch: 0.0 },
             canvas_size: Vec2::new(800.0, 800.0),
+            view_touched: false,
             follow: None,
             show_labels: true,
             show_trails: true,
@@ -520,6 +525,7 @@ impl App {
         self.view.center = self.sim.system.center_of_mass();
         let radius_px = 0.46 * self.canvas_size.min_elem().max(200.0) as f64;
         self.view.scale = if ext > 0.0 { radius_px / ext } else { 1.0 };
+        self.view_touched = false;
     }
 
     // ---- Lagrange pair and co-rotating frame --------------------------------------------
@@ -1934,10 +1940,13 @@ impl App {
         let rect = response.rect;
         painter.rect_filled(rect, 0.0f32, Color32::from_rgb(8, 9, 14));
         if (rect.size() - self.canvas_size).length() > 1.0 {
-            // First frame, or the panels / window changed size: refit if the user has not moved the view yet.
-            let first = self.canvas_size == Vec2::new(800.0, 800.0);
+            // The first frame (the view was fitted to a default size), or
+            // the window, a side panel or full screen changed the canvas's
+            // size: a view the user has not shaped since it was fitted is
+            // fitted to the new size, so the picture fills what it is
+            // given; one they have panned, zoomed or tilted stays as it is.
             self.canvas_size = rect.size();
-            if first {
+            if !self.view_touched {
                 self.fit_view();
             }
         }
@@ -1948,11 +1957,13 @@ impl App {
         if response.dragged_by(egui::PointerButton::Primary) && !aiming {
             self.view.pan(response.drag_delta());
             self.follow = None;
+            self.view_touched = true;
         }
         if response.dragged_by(egui::PointerButton::Secondary) {
             let d = response.drag_delta();
             self.view.yaw += d.x as f64 * 0.01;
             self.view.pitch = (self.view.pitch + d.y as f64 * 0.01).clamp(-1.55, 1.55);
+            self.view_touched = true;
         }
         if response.hovered() {
             let (scroll, zoom) = ui.ctx().input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
@@ -1969,6 +1980,7 @@ impl App {
                     self.view.scale = scale;
                     let after = before * factor as f32;
                     self.view.pan(after - before);
+                    self.view_touched = true;
                 }
             }
         }
@@ -2973,6 +2985,62 @@ mod tests {
         assert!(out.is_finite() && out > 0.0 && out < before, "scale {before} -> {out}");
         frame(&mut app, 6000.0);
         assert!(app.view.scale > out, "scale {out} -> {}", app.view.scale);
+    }
+
+    /// A view the user has not shaped is fitted again whenever the canvas
+    /// changes size: the window is resized, a side panel is toggled, or
+    /// the page goes full screen (on the web the canvas then grows to the
+    /// screen, and the picture used to stay the size it was, lost in the
+    /// middle). A view they have zoomed, panned or tilted keeps its scale
+    /// and centre through a resize, until Fit view starts afresh.
+    #[test]
+    fn an_untouched_view_is_fitted_again_when_the_canvas_changes_size() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, size: Vec2, wheel: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, size);
+            let mut events = vec![egui::Event::PointerMoved(rect.center())];
+            if wheel != 0.0 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, wheel),
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        let fitted = |app: &App| 0.46 * app.canvas_size.min_elem().max(200.0) as f64 / app.view.scale;
+        frame(&mut app, Vec2::new(600.0, 400.0), 0.0);
+        let extent = fitted(&app);
+        let small = app.view.scale;
+        frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
+        assert!(app.view.scale > 1.9 * small, "{small} -> {}", app.view.scale);
+        assert!((fitted(&app) / extent - 1.0).abs() < 1e-9, "fitted to the same extent");
+        // Zoomed in: the view is the user's now, and a resize leaves it alone.
+        let before = app.view.scale;
+        frame(&mut app, Vec2::new(1200.0, 800.0), 600.0);
+        // A wheel turn is smoothed over the next frames; let it run out.
+        for _ in 0..30 {
+            frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
+        }
+        let zoomed = app.view.scale;
+        assert!(zoomed > 1.2 * before && app.view_touched, "{before} -> {zoomed}");
+        let centre = app.view.center;
+        frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
+        assert_eq!((app.view.scale, app.view.center), (zoomed, centre), "settled");
+        frame(&mut app, Vec2::new(1800.0, 1200.0), 0.0);
+        assert_eq!((app.view.scale, app.view.center), (zoomed, centre));
+        frame(&mut app, Vec2::new(600.0, 400.0), 0.0);
+        assert_eq!((app.view.scale, app.view.center), (zoomed, centre));
+        // Fit view hands it back: fitted to the small canvas, and following the next resize again.
+        app.fit_view();
+        assert!(!app.view_touched);
+        assert!((app.view.scale / small - 1.0).abs() < 1e-9, "{} vs {small}", app.view.scale);
+        frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
+        assert!(app.view.scale > 1.9 * small);
     }
 
     /// Every text a frame's shapes draw, for checking what a panel shows.

@@ -445,6 +445,8 @@ pub struct ProjectileTracker {
     pub start_time: f64,
     pub incoming_v_infinity: f64,
     pub incoming_direction: Vec3,
+    /// ε at injection or launch (½ v∞² for an arrival from infinity): what
+    /// the Δε of an ejection is measured from.
     pub initial_specific_energy: f64,
     pub specific_energy: f64,
     pub distance: f64,
@@ -524,6 +526,14 @@ impl ProjectileTracker {
             })
             .collect();
         let name = system.get(id).map(|b| b.name.clone()).unwrap_or_default();
+        // The projectile is in the system already: its energy now is the
+        // one every later change is measured from, whether it starts on
+        // its hyperbola (where it is ½ v∞²) or inside a planet's Hill
+        // sphere, where `update` gives no verdict until it is clear.
+        let (energy, distance) = system
+            .index_of(id)
+            .and_then(|idx| specific_energy_relative(system, idx))
+            .map_or((0.5 * v_inf * v_inf, start_distance), |(eps, r, ..)| (eps, r.norm()));
         ProjectileTracker {
             id,
             name,
@@ -532,9 +542,9 @@ impl ProjectileTracker {
             start_time: system.time,
             incoming_v_infinity: v_inf,
             incoming_direction: direction,
-            initial_specific_energy: 0.5 * v_inf * v_inf,
-            specific_energy: 0.5 * v_inf * v_inf,
-            distance: start_distance,
+            initial_specific_energy: energy,
+            specific_energy: energy,
+            distance,
             closest_approach: f64::INFINITY,
             closest_approach_time: system.time,
             closest_body: None,
@@ -603,9 +613,6 @@ impl ProjectileTracker {
             self.outcome = Outcome::Undetermined;
             return &self.outcome;
         };
-        if self.last_radial_sign == 0 {
-            self.initial_specific_energy = eps;
-        }
         self.specific_energy = eps;
         let dist = r.norm();
         self.distance = dist;
@@ -1385,5 +1392,50 @@ mod tests {
         sim.advance(10.0);
         assert_eq!(sim.system.len(), 1);
         assert!(matches!(&sim.trackers[0].outcome, Outcome::Merged { into, .. } if into == "M"), "{:?}", sim.trackers[0].outcome);
+    }
+
+    /// A launch from inside a secondary's Hill sphere (the panel's
+    /// click-to-aim, fired from a planet) starts in an encounter, where no
+    /// verdict is given. The energy it started with is the launch energy
+    /// all the same: it was taken again at every step of that opening
+    /// encounter, so the energy a report says it "started" with, and the
+    /// Δε an escape reports, left out the exchange with the planet it was
+    /// thrown from.
+    #[test]
+    fn initial_energy_is_the_launch_energy_inside_a_hill_sphere_too() {
+        let mut s = NBodySystem::new(1.0);
+        let star = s.add(Body::uniform("Star", Material::Plasma, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let planet = s.add(Body::uniform("Planet", Material::Rock, 1e-3, Vec3::X, Vec3::ZERO).unwrap());
+        s.set_circular_orbit(planet, star, Vec3::Z).unwrap();
+        s.move_to_barycentre();
+        let p = s.get(planet).unwrap().clone();
+        // From two planet radii out, straight away from the star, at 1.5
+        // times the planet's escape speed there: bound to the system still.
+        let position = p.position + Vec3::X * (2.0 * p.radius());
+        let velocity = p.velocity + Vec3::X * (1.5 * (2.0 * p.mass() / (2.0 * p.radius())).sqrt());
+        let cfg = SimulationConfig {
+            integrator: IntegratorKind::Pefrl,
+            timestep: TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: 0.01 },
+            force: ForceMethod::Direct,
+            collisions: CollisionMode::Physical,
+        };
+        let mut sim = Simulation::new(s, cfg);
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-12).unwrap();
+        let id = sim.inject_projectile_at("rock", rock, position, velocity).unwrap();
+        let t = sim.tracker(id).unwrap();
+        assert_eq!(t.encounter_with.as_deref(), Some("Planet"));
+        assert_eq!(t.outcome, Outcome::InFlight { phase: Phase::Encounter });
+        let at_launch = t.initial_specific_energy;
+        assert_eq!(at_launch, t.specific_energy);
+        assert!(at_launch < 0.0, "{at_launch}");
+        while sim.tracker(id).unwrap().encounter_with.is_some() {
+            sim.step();
+            assert!(sim.system.time < 5.0, "still in the encounter at t = {}", sim.system.time);
+        }
+        let t = sim.tracker(id).unwrap();
+        // The planet moved on while the rock climbed out of its well, and
+        // so did work on it: the energy changed over the encounter.
+        assert!((t.specific_energy / at_launch - 1.0).abs() > 1e-4, "{} against {at_launch} at launch", t.specific_energy);
+        assert_eq!(t.initial_specific_energy, at_launch);
     }
 }

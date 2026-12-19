@@ -56,12 +56,19 @@ pub fn radius_of_volume(v: f64) -> f64 {
     (3.0 * v / (4.0 * PI)).cbrt()
 }
 
+/// A positive, finite number: what a mass, radius, density or thickness
+/// must be. Written as one test so that a NaN, which no comparison
+/// accepts, fails it like any other bad value.
+fn positive(x: f64) -> bool {
+    x > 0.0 && x.is_finite()
+}
+
 /// A material a shell may be made of: positive finite density and a
 /// coefficient of restitution in `[0, 1]`. Built-in materials always pass;
 /// a `Custom` one read from a scenario file or built by hand need not.
 fn check_material(material: &Material) -> Result<(), StructureError> {
     let rho = material.density();
-    if !(rho > 0.0) || !rho.is_finite() {
+    if !positive(rho) {
         return Err(StructureError::BadDensity(rho));
     }
     let e = material.restitution();
@@ -92,7 +99,7 @@ impl SphericalStructure {
 
     /// A homogeneous sphere whose radius follows from mass and density.
     pub fn uniform_with_mass(material: Material, mass: f64) -> Result<Self, StructureError> {
-        if !(mass > 0.0) || !mass.is_finite() {
+        if !positive(mass) {
             return Err(StructureError::BadMass(mass));
         }
         check_material(&material)?;
@@ -108,7 +115,8 @@ impl SphericalStructure {
         layers.sort_by(|a, b| a.outer_radius.partial_cmp(&b.outer_radius).unwrap_or(std::cmp::Ordering::Equal));
         let mut prev = 0.0;
         for (index, l) in layers.iter().enumerate() {
-            if !(l.outer_radius > prev) || !l.outer_radius.is_finite() {
+            let outward = l.outer_radius.is_finite() && l.outer_radius > prev;
+            if !outward {
                 return Err(StructureError::BadRadius { index, radius: l.outer_radius });
             }
             check_material(&l.material)?;
@@ -239,14 +247,14 @@ impl SphericalStructure {
     }
 
     pub fn scaled_to_mass(&self, mass: f64) -> Result<Self, StructureError> {
-        if !(mass > 0.0) || !mass.is_finite() {
+        if !positive(mass) {
             return Err(StructureError::BadMass(mass));
         }
         Ok(self.scaled((mass / self.mass()).cbrt()))
     }
 
     pub fn scaled_to_radius(&self, radius: f64) -> Result<Self, StructureError> {
-        if !(radius > 0.0) || !radius.is_finite() {
+        if !positive(radius) {
             return Err(StructureError::BadRadius { index: self.layers.len() - 1, radius });
         }
         Ok(self.scaled(radius / self.radius()))
@@ -261,7 +269,7 @@ impl SphericalStructure {
     /// Add a shell of the given thickness on the outside.
     pub fn push_shell(&mut self, thickness: f64, material: Material) -> Result<(), StructureError> {
         let r = self.radius() + thickness;
-        if !(thickness > 0.0) || !thickness.is_finite() {
+        if !positive(thickness) {
             return Err(StructureError::BadRadius { index: self.layers.len(), radius: r });
         }
         check_material(&material)?;
@@ -313,10 +321,10 @@ impl SphericalStructure {
 /// density when no core fraction in `[0, 1]` fits (for instance Saturn is less
 /// dense than any built-in material, and Uranus is less dense than `Gas`).
 pub fn fit_two_layer(core: Material, mantle: Material, mass: f64, radius: f64) -> Result<SphericalStructure, StructureError> {
-    if !(mass > 0.0) || !mass.is_finite() {
+    if !positive(mass) {
         return Err(StructureError::BadMass(mass));
     }
-    if !(radius > 0.0) || !radius.is_finite() {
+    if !positive(radius) {
         return Err(StructureError::BadRadius { index: 0, radius });
     }
     let rho_c = core.density();

@@ -265,9 +265,22 @@ impl CsvWriter {
         for b in sim.system.bodies() {
             let p = b.position / u.sys.length;
             let v = b.velocity / u.sys.velocity();
-            writeln!(self.file, "{t:.10e},{},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e}", b.name, p.x, p.y, p.z, v.x, v.y, v.z)?;
+            let name = csv_field(&b.name);
+            writeln!(self.file, "{t:.10e},{name},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e},{:.10e}", p.x, p.y, p.z, v.x, v.y, v.z)?;
         }
         Ok(())
+    }
+}
+
+/// A text field of a CSV record, as RFC 4180 has it: quoted, with any
+/// quote in it doubled, when it holds a comma, a quote or a line break.
+/// Names come from scenario files and the shell, so a body called
+/// "Sun, the" must still take one column.
+fn csv_field(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains([',', '"', '\n', '\r']) {
+        std::borrow::Cow::Owned(format!("\"{}\"", text.replace('"', "\"\"")))
+    } else {
+        std::borrow::Cow::Borrowed(text)
     }
 }
 
@@ -621,6 +634,50 @@ mod tests {
         }
         for (n, _) in presets::names() {
             assert_eq!(lines.iter().filter(|l| l.split_whitespace().next() == Some(n)).count(), 1, "{n} once");
+        }
+    }
+
+    /// The trajectory CSV has eight columns, whatever a body is called: a
+    /// name with a comma in it (a scenario file or the shell may give one)
+    /// was written bare and split its row into nine.
+    #[test]
+    fn trajectory_csv_keeps_a_name_with_a_comma_in_one_column() {
+        assert_eq!(csv_field("Alpha A"), "Alpha A");
+        assert_eq!(csv_field("Sun, the"), "\"Sun, the\"");
+        assert_eq!(csv_field("the \"Sun\""), "\"the \"\"Sun\"\"\"");
+        let mut shell = open("inner-solar-system").unwrap();
+        shell.sim.system.find_mut("Sun").unwrap().name = "Sun, the \"star\"".into();
+        let path = std::env::temp_dir().join(format!("nbody-trajectory-{}.csv", std::process::id()));
+        let mut csv = CsvWriter::create(&path).unwrap();
+        csv.sample(&shell.sim, &shell.units).unwrap();
+        drop(csv);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        // The fields of one record, read as RFC 4180 reads them.
+        fn fields(record: &str) -> Vec<String> {
+            let (mut out, mut field, mut quoted) = (Vec::new(), String::new(), false);
+            let mut chars = record.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' if quoted && chars.peek() == Some(&'"') => {
+                        field.push('"');
+                        chars.next();
+                    }
+                    '"' => quoted = !quoted,
+                    ',' if !quoted => out.push(std::mem::take(&mut field)),
+                    c => field.push(c),
+                }
+            }
+            out.push(field);
+            out
+        }
+        let mut lines = text.lines();
+        assert_eq!(fields(lines.next().unwrap()).len(), 8, "the header");
+        let sun = fields(lines.next().unwrap());
+        assert_eq!(sun.len(), 8, "{sun:?}");
+        assert_eq!(sun[1], "Sun, the \"star\"");
+        for line in lines {
+            assert_eq!(fields(line).len(), 8, "{line}");
         }
     }
 

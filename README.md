@@ -456,6 +456,10 @@ save my_system.toml
   click to select (the selected body's osculating orbit is drawn), space to
   run/pause, F to fit, Delete to remove, F11 for full screen; in aim mode,
   click places the launch point, drag fires, shift-drag pans, Esc clears.
+  Until you pan, zoom or tilt it, the view is fitted again whenever the
+  canvas changes size (a side panel toggled, the window resized, full
+  screen), so the picture fills what it is given; a view you have shaped
+  keeps its scale and centre until Fit view.
 
 ---
 
@@ -514,7 +518,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 154 unit tests and a doctest, among them:
+`cargo test --workspace` runs 158 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -578,9 +582,15 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
   km/day), so `nbody run` and `nbody projectile` work on a `--save`d file.
+  An adaptive step left unbounded (no `dt_max`) is written as `inf` and
+  read back as one.
 * **Projectile energy** is the two-body relative energy: a projectile half
   as massive as its target starts with ε = ½ v∞² exactly, the energy of the
-  elements the tracker reports.
+  elements the tracker reports. A launch from inside a planet's Hill
+  sphere, where no verdict is given until it is clear, keeps its launch
+  energy as the one it started with: that energy was taken again at every
+  step of the opening encounter, so the Δε an escape reports left out the
+  exchange with the planet it was thrown from.
 * The bodies a visit unbound are worked out when a report asks, from the
   state at that moment: none while everything stays bound, the one planet
   thrown above its escape speed afterwards. The names the tracker reports
@@ -638,8 +648,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   `nbody preset -o file` without a name are refused; `nbody preset` lists
   the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
-  which, and `elements` with a name no body has is an error naming it
-  rather than a report of no bodies.
+  which, `elements` with a name no body has is an error naming it rather
+  than a report of no bodies, and a body whose name holds a comma or a
+  quote takes one column of the trajectory CSV `nbody run --output`
+  writes, quoted as RFC 4180 has it, where it split its row into nine.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
@@ -672,4 +684,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   its star, where it kept saying "BOUND ORBIT", and it fires a scenario's
   own projectile as the scenario builds it: Theia with its iron core,
   3300 km across, bounces and falls back as `nbody projectile` has it,
-  where the panel fired a uniform ball of rock 3622 km across.
+  where the panel fired a uniform ball of rock 3622 km across, and a view
+  the user has not shaped is fitted again when the canvas changes size (a
+  side panel toggled, the window resized, full screen on the web, where
+  the picture stayed the size it was, lost in the middle of the screen),
+  while one they have zoomed or panned keeps its scale and centre through
+  a resize until Fit view starts afresh.
