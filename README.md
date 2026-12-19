@@ -518,7 +518,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 157 unit tests and a doctest, among them:
+`cargo test --workspace` runs 158 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -582,6 +582,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
   km/day), so `nbody run` and `nbody projectile` work on a `--save`d file.
+  An adaptive step left unbounded (no `dt_max`) is written as `inf` and
+  read back as one.
 * **Projectile energy** is the two-body relative energy: a projectile half
   as massive as its target starts with ε = ½ v∞² exactly, the energy of the
   elements the tracker reports. A launch from inside a planet's Hill

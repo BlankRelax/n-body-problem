@@ -717,6 +717,24 @@ max_time = 20
         assert_eq!(bare.description, "snapshot at t = 3 year");
     }
 
+    /// A scenario that gives `[simulation.adaptive]` without a `dt_max`
+    /// leaves the step unbounded, and so must the snapshot `--save` and the
+    /// shell's `save` write of it: the file carries `inf`, which the strict
+    /// parser reads back as an infinite `dt_max`.
+    #[test]
+    fn snapshot_round_trips_an_unbounded_adaptive_step() {
+        let text = "[simulation.adaptive]\neta = 0.02\n\n[[bodies]]\nname = \"a\"\nmass = 1\n\n[[bodies]]\nname = \"b\"\nmass = 1\nposition = [1, 0, 0]\nvelocity = [0, 1, 0]\n";
+        let sc = Scenario::from_toml(text).unwrap();
+        let built = sc.build().unwrap();
+        assert_eq!(built.config.timestep, TimestepPolicy::Adaptive { eta: 0.02, dt_min: 0.0, dt_max: f64::INFINITY });
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc).unwrap();
+        let toml = snap.to_toml().unwrap();
+        assert!(toml.contains("dt_max = inf"), "{toml}");
+        let again = Scenario::from_toml(&toml).unwrap().build().unwrap();
+        assert_eq!(again.config.timestep, built.config.timestep);
+        assert_eq!(again.system.len(), 2);
+    }
+
     #[test]
     fn g_override_and_auto_dt() {
         let text = r#"
