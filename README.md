@@ -532,7 +532,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 160 unit tests and a doctest, among them:
+`cargo test --workspace` runs 161 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -714,4 +714,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   side panel toggled, the window resized, full screen on the web, where
   the picture stayed the size it was, lost in the middle of the screen),
   while one they have zoomed or panned keeps its scale and centre through
-  a resize until Fit view starts afresh.
+  a resize until Fit view starts afresh, and a dt typed as zero, less or
+  infinite goes back to the value before it with an error, the bar still
+  applied to the policy, where it left the policy as it was and the
+  adaptive box could be ticked over a run of fixed steps.

@@ -738,6 +738,21 @@ impl App {
         }
     }
 
+    /// The top bar's step has been edited: dt, the adaptive box or η. The
+    /// dt field takes any number and a step must be positive and finite,
+    /// so an entry that is not goes back to `before`, the value the frame
+    /// started with, with an error saying so; the bar is then applied as it
+    /// stands. Until it was, such an entry left the policy untouched while
+    /// the bar moved on, so the adaptive box could be ticked over a run
+    /// that stayed on fixed steps.
+    fn timestep_edited(&mut self, before: f64) {
+        if !(self.fixed_dt > 0.0 && self.fixed_dt.is_finite()) {
+            self.error = Some(format!("the time step must be positive and finite, not {}", self.fixed_dt));
+            self.fixed_dt = before;
+        }
+        self.apply_timestep();
+    }
+
     fn apply_timestep(&mut self) {
         let policy = if self.adaptive {
             let dt_max = self.fixed_dt * self.units.time;
@@ -849,6 +864,7 @@ impl App {
             }
             ui.separator();
             ui.label(format!("dt [{}]", self.unit_spec.time));
+            let before = self.fixed_dt;
             let changed = drag(ui, &mut self.fixed_dt, 1e-12).changed();
             let toggled = ui
                 .checkbox(&mut self.adaptive, "adaptive")
@@ -856,8 +872,8 @@ impl App {
                 .changed();
             let eta_changed =
                 self.adaptive && ui.add(egui::DragValue::new(&mut self.eta).speed(0.001).range(1e-4..=1.0).prefix("η = ")).changed();
-            if (changed || toggled || eta_changed) && self.fixed_dt > 0.0 {
-                self.apply_timestep();
+            if changed || toggled || eta_changed {
+                self.timestep_edited(before);
             }
             ui.separator();
             if ui
@@ -3041,6 +3057,42 @@ mod tests {
         assert!((app.view.scale / small - 1.0).abs() < 1e-9, "{} vs {small}", app.view.scale);
         frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
         assert!(app.view.scale > 1.9 * small);
+    }
+
+    /// The dt field takes any number, and a step must be positive and
+    /// finite: an entry of zero, less, infinity or NaN goes back to the
+    /// value before it, with an error, and the bar is still applied, so the
+    /// adaptive box and η never get out of step with the policy. A dt of
+    /// zero used to leave the policy as it was, however the box was ticked.
+    #[test]
+    fn a_non_positive_dt_is_refused_and_the_bar_still_applied() {
+        let mut app = App::new();
+        let step = |app: &App| app.sim.config().timestep.nominal_dt();
+        let (before, dt) = (app.fixed_dt, step(&app));
+        assert!(matches!(app.sim.config().timestep, TimestepPolicy::Fixed { .. }));
+        for bad in [0.0, -0.5, f64::INFINITY, f64::NAN] {
+            app.fixed_dt = bad;
+            app.timestep_edited(before);
+            assert_eq!(app.fixed_dt, before, "{bad}");
+            assert!(app.error.as_deref().is_some_and(|e| e.contains("positive")), "{bad}: {:?}", app.error);
+            assert!(matches!(app.sim.config().timestep, TimestepPolicy::Fixed { .. }), "{bad}");
+            assert!((step(&app) / dt - 1.0).abs() < 1e-12, "{bad}: {} against {dt}", step(&app));
+            app.error = None;
+        }
+        // The adaptive box ticked in the frame a zero was typed: the policy follows the box.
+        app.adaptive = true;
+        app.fixed_dt = 0.0;
+        app.timestep_edited(before);
+        assert_eq!(app.fixed_dt, before);
+        assert!(matches!(app.sim.config().timestep, TimestepPolicy::Adaptive { .. }));
+        assert!((step(&app) / dt - 1.0).abs() < 1e-12, "{} against {dt}", step(&app));
+        assert!(app.error.is_some());
+        app.error = None;
+        // A good entry is applied and raises nothing.
+        app.fixed_dt = 2.0 * before;
+        app.timestep_edited(before);
+        assert!(app.error.is_none());
+        assert!((step(&app) / (2.0 * dt) - 1.0).abs() < 1e-12, "{} against {}", step(&app), 2.0 * dt);
     }
 
     /// Every text a frame's shapes draw, for checking what a panel shows.
