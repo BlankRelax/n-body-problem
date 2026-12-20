@@ -253,7 +253,8 @@ of the time it would on one (0.36 s against 1.16 s on four cores).
 * **Integrators:** leapfrog KDK (2nd order, 1 force evaluation per step),
   Yoshida 4 (3 evaluations), PEFRL (4 evaluations, smallest error constant),
   RK4 (4 evaluations, non-symplectic). Fixed step or adaptive
-  `Δt = η · min_ij sqrt(r_ij³ / G(m_i + m_j))`.
+  `Δt = η · min_ij sqrt((r_ij² + ε²)^{3/2} / G(m_i + m_j))`, a fraction of
+  the shortest softened two-body dynamical time.
 * **Conservation tracking:** energy, momentum and angular momentum drift
   relative to a baseline, net of collision bookkeeping; the diagnostics
   gather their O(N) sums in one pass, the potential allocates nothing, and
