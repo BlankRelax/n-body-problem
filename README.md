@@ -291,9 +291,11 @@ explicitly or by Keplerian elements relative to a body listed above them.
 Every key is optional, and a key the code does not know is an error that
 names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
 ... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
-place. The unit names in the comments below each have longer spellings too
-(`kilometre`, `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`,
-`hours`, `years`, ...); `units.rs` lists them all.
+place; `dt` and `[simulation.adaptive]` are alternatives, and a file that
+gives both is refused rather than run with one of them. The unit names in
+the comments below each have longer spellings too (`kilometre`,
+`astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
+`years`, ...); `units.rs` lists them all.
 
 ```toml
 name = "Sun, Earth and a comet"
@@ -530,7 +532,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 159 unit tests and a doctest, among them:
+`cargo test --workspace` runs 160 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -586,10 +588,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   step.
 * A scenario file whose custom material has a coefficient of restitution
   outside [0, 1] is refused when it is built, naming the body and the
-  property; a misspelt key in any table (`v_inf`, `intergrator`,
-  `[simulaton]`, `eccentricity` in an orbit) is refused by name when it is
-  parsed, and every file in `scenarios/` loads and builds under that rule
-  and agrees, key for key, with the preset it was written from.
+  property, and so is one that gives a `dt` beside `[simulation.adaptive]`,
+  which ran with the adaptive step and ignored the `dt`; a misspelt key in
+  any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
+  orbit) is refused by name when it is parsed, and every file in
+  `scenarios/` loads and builds under that rule and agrees, key for key,
+  with the preset it was written from.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in

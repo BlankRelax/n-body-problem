@@ -430,21 +430,19 @@ impl Scenario {
             system.move_to_barycentre();
         }
 
-        let timestep = if let Some(a) = self.simulation.adaptive {
-            TimestepPolicy::Adaptive { eta: a.eta, dt_min: a.dt_min * u.time, dt_max: a.dt_max * u.time }
-        } else {
-            let dt = match self.simulation.dt {
-                Some(dt) => dt * u.time,
-                None => {
-                    let t = force::min_dynamical_time(&system.positions(), &system.masses(), g, system.softening);
-                    if t.is_finite() {
-                        2.0 * std::f64::consts::PI * t / 1000.0
-                    } else {
-                        u.time
-                    }
-                }
-            };
-            TimestepPolicy::Fixed { dt }
+        let timestep = match (self.simulation.dt, self.simulation.adaptive) {
+            // Alternatives: a `dt` beside the table would be ignored, and a
+            // step edited in such a file would then change nothing, as
+            // quietly as a misspelt key once did.
+            (Some(_), Some(_)) => {
+                return Err(ScenarioError::Simulation("give dt or [simulation.adaptive], not both".into()));
+            }
+            (None, Some(a)) => TimestepPolicy::Adaptive { eta: a.eta, dt_min: a.dt_min * u.time, dt_max: a.dt_max * u.time },
+            (Some(dt), None) => TimestepPolicy::Fixed { dt: dt * u.time },
+            (None, None) => {
+                let t = force::min_dynamical_time(&system.positions(), &system.masses(), g, system.softening);
+                TimestepPolicy::Fixed { dt: if t.is_finite() { 2.0 * std::f64::consts::PI * t / 1000.0 } else { u.time } }
+            }
         };
         timestep.validate().map_err(ScenarioError::Simulation)?;
         let config = SimulationConfig {
@@ -755,6 +753,22 @@ velocity = [0, 1, 0]
         // t_dyn = sqrt(1 / 2) → dt = 2π t_dyn / 1000
         let expected = 2.0 * std::f64::consts::PI * (0.5f64).sqrt() / 1000.0;
         assert_relative_eq!(built.config.timestep.nominal_dt(), expected, max_relative = 1e-12);
+    }
+
+    /// `dt` and `[simulation.adaptive]` are alternatives. A file that gave
+    /// both was run with the adaptive step and its `dt` ignored, so a step
+    /// edited in such a file changed nothing; it is refused when it is
+    /// built, naming both, while either alone builds as before.
+    #[test]
+    fn a_fixed_step_beside_an_adaptive_one_is_refused() {
+        let both = "[simulation]\ndt = 0.001\n\n[simulation.adaptive]\neta = 0.01\n";
+        let e = Scenario::from_toml(both).unwrap().build().unwrap_err();
+        assert!(matches!(e, ScenarioError::Simulation(_)), "{e:?}");
+        assert!(e.to_string().contains("dt") && e.to_string().contains("[simulation.adaptive]"), "{e}");
+        let fixed = Scenario::from_toml("[simulation]\ndt = 0.001\n").unwrap().build().unwrap();
+        assert_eq!(fixed.config.timestep, TimestepPolicy::Fixed { dt: 0.001 });
+        let adaptive = Scenario::from_toml("[simulation.adaptive]\neta = 0.01\n").unwrap().build().unwrap();
+        assert_eq!(adaptive.config.timestep, TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: f64::INFINITY });
     }
 
     /// A misspelt key is refused by name instead of silently falling back
