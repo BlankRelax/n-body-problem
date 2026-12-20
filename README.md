@@ -84,6 +84,7 @@ exactly the version pinned in `crates/nbody-gui/Cargo.toml`:
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-problem.html
+node scripts/check.mjs      # opens both in a headless Chromium and fails on any console error
 ```
 
 The script builds with the `wasm-release` cargo profile, which is the
@@ -91,6 +92,17 @@ release profile with the function-name section stripped; the web build
 also leaves out eframe's accesskit feature, which its web backend does not
 implement (together about an eighth of the module). A plain `--release`
 build keeps the names for browser dev tools.
+
+`scripts/check.mjs` serves `dist/` and `dist-single/` over HTTP and opens
+both pages in Playwright's headless Chromium (`npm install playwright &&
+npx playwright install chromium` where it is not installed). A page
+passes when the simulator is up with a sized canvas and the interface
+drawn on it, when the picture has changed after a second of running (the
+check presses space, so the keyboard reaches the canvas and the
+integration loop is live), and when nothing has been written to the
+console at the error or warning level, no exception has gone uncaught and
+no request has failed; a build that is missing its module, or a binding
+that starts printing a deprecation notice, fails it within a few seconds.
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
@@ -654,6 +666,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   writes, quoted as RFC 4180 has it, where it split its row into nine.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
+* **The web build** is opened in a headless Chromium by `scripts/check.mjs`
+  after `scripts/build.mjs` has made it: the static site and the one-file
+  page must each start the simulator, draw the interface on a sized canvas
+  and move the picture over a second of running, with nothing on the
+  console at the error or warning level, no uncaught exception and no
+  failed request.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
