@@ -530,7 +530,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 158 unit tests and a doctest, among them:
+`cargo test --workspace` runs 159 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -643,9 +643,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   material, name and direction rather than dropping them; the command line
   is split like a shell's, so `show "Star 1"`, `set 'Star 1' name="Star
   One"` and `remove Star\ 2` reach the bodies whose names have spaces in
-  them, and an unclosed quote is refused. `set` applies its properties in a
-  fixed order, so `mass=` and `radius=` together give exactly that mass and
-  radius whichever is typed first, an unknown key changes nothing, and a
+  them, and an unclosed quote is refused; a vector or range typed with
+  spaces after its commas or colons (`pos="1, 2, 3"` in quotes, `--b "19 :
+  24 : 41"` on the command line) is read as its numbers, where `' 2'` was
+  refused as not a number. `set` applies its properties in a fixed order,
+  so `mass=` and `radius=` together give exactly that mass and radius
+  whichever is typed first, an unknown key changes nothing, and a
   rename onto a name in use is refused; a body added or `set` with `mass=`
   and `radius=` is built as a scenario table builds it, through the one
   builder in core, so its custom material keeps the base material's colour,
