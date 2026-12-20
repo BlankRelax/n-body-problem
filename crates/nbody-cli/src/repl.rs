@@ -156,7 +156,11 @@ fn parse_kv(tokens: &[&str]) -> (Vec<String>, HashMap<String, String>) {
     (positional, kv)
 }
 
+/// A number, with any space around it ignored: the parts of a quoted
+/// vector or range (`pos="1, 2, 3"`, `b="19 : 24 : 41"`) arrive with the
+/// spaces that follow their commas and colons, and `' 2'` is a number.
 fn parse_f64(s: &str, what: &str) -> Result<f64> {
+    let s = s.trim();
     s.parse::<f64>().with_context(|| format!("{what}: '{s}' is not a number"))
 }
 
@@ -190,7 +194,7 @@ pub fn parse_range(s: &str, log: bool) -> Result<Vec<f64>> {
         3 => {
             let lo = parse_f64(parts[0], "range start")?;
             let hi = parse_f64(parts[1], "range end")?;
-            let n: usize = parts[2].parse().context("range count")?;
+            let n: usize = parts[2].trim().parse().context("range count")?;
             if n == 0 {
                 bail!("range count must be positive");
             }
@@ -290,7 +294,7 @@ impl Shell {
     /// degrees) as the primary's id and SI elements.
     fn orbit_from_arg(&self, spec: &str) -> Result<(nbody_core::body::BodyId, Elements)> {
         let u = self.units.sys;
-        let parts: Vec<&str> = spec.split(',').collect();
+        let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
         let around = self.body_id(parts[0]).map_err(|_| anyhow!("orbit: no body '{}'", parts[0]))?;
         let num = |i: usize, default: f64| -> Result<f64> {
             parts.get(i).map(|s| parse_f64(s, "orbit")).transpose().map(|v| v.unwrap_or(default))
@@ -508,7 +512,7 @@ impl Shell {
             "force" => {
                 let spec = args.first().ok_or_else(|| anyhow!("force direct|bh[,theta]"))?;
                 let parts: Vec<&str> = spec.split(',').collect();
-                let f = match parts[0].to_ascii_lowercase().as_str() {
+                let f = match parts[0].trim().to_ascii_lowercase().as_str() {
                     "direct" => ForceMethod::Direct,
                     "bh" | "barnes_hut" | "tree" => {
                         ForceMethod::BarnesHut { theta: parts.get(1).map(|s| parse_f64(s, "theta")).transpose()?.unwrap_or(0.5) }
@@ -871,6 +875,33 @@ mod tests {
         assert!(sh.execute("add \"Alpha C\" mass=0.1 orbit=\"Alpha A\",2").unwrap());
         assert!(sh.sim.system.find("Alpha C").is_some());
         assert!(sh.execute("shell 'Alpha C' add 0.001 ice").unwrap());
+    }
+
+    /// A vector or range typed with spaces after its commas or colons, as
+    /// a quoted one naturally is (`pos="1, 2, 3"`, `--b "19 : 24 : 41"` on
+    /// the command line), is read as its numbers: `' 2'` was refused as
+    /// "not a number" wherever a comma-separated value is read, the
+    /// `orbit=` of `add`, `adaptive` and `force bh,theta` included. A word
+    /// is still no number.
+    #[test]
+    fn numbers_may_have_spaces_beside_them() {
+        use nbody_core::units::AU;
+        let mut sh = shell("inner-solar-system");
+        let u = sh.units.sys;
+        assert!(sh.execute(r#"add Probe mass=1e-12 pos="2, 0, 0" vel="0, 4.4, 0""#).unwrap());
+        let probe = sh.sim.system.find("Probe").unwrap();
+        assert_eq!(probe.position, Vec3::new(2.0, 0.0, 0.0) * u.length);
+        assert_eq!(probe.velocity, Vec3::new(0.0, 4.4, 0.0) * u.velocity());
+        assert!(sh.execute(r#"add Ceres mass=4.7e-10 orbit="Sun , 2.77, 0.08""#).unwrap());
+        let (sun, ceres) = (sh.sim.system.find("Sun").unwrap(), sh.sim.system.find("Ceres").unwrap());
+        assert!((ceres.position.distance(sun.position) / (2.77 * (1.0 - 0.08) * AU) - 1.0).abs() < 1e-9);
+        assert_eq!(parse_range("19 : 24 : 3", false).unwrap(), [19.0, 21.5, 24.0]);
+        assert!(sh.execute(r#"adaptive "0.01, 0, 0.1""#).unwrap());
+        assert_eq!(sh.sim.config().timestep, TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: 0.1 * u.time });
+        assert!(sh.execute(r#"force "bh, 0.4""#).unwrap());
+        assert_eq!(sh.sim.config().force, ForceMethod::BarnesHut { theta: 0.4 });
+        let e = sh.execute("add Rock mass=1e-12 pos=1,two,3").unwrap_err();
+        assert!(e.to_string().contains("'two' is not a number"), "{e}");
     }
 
     /// A geometric range needs positive bounds; it must not fall back to

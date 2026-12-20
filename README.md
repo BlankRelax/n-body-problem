@@ -84,6 +84,7 @@ exactly the version pinned in `crates/nbody-gui/Cargo.toml`:
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-problem.html
+node scripts/check.mjs      # opens both in a headless Chromium and fails on any console error
 ```
 
 The script builds with the `wasm-release` cargo profile, which is the
@@ -91,6 +92,17 @@ release profile with the function-name section stripped; the web build
 also leaves out eframe's accesskit feature, which its web backend does not
 implement (together about an eighth of the module). A plain `--release`
 build keeps the names for browser dev tools.
+
+`scripts/check.mjs` serves `dist/` and `dist-single/` over HTTP and opens
+both pages in Playwright's headless Chromium (`npm install playwright &&
+npx playwright install chromium` where it is not installed). A page
+passes when the simulator is up with a sized canvas and the interface
+drawn on it, when the picture has changed after a second of running (the
+check presses space, so the keyboard reaches the canvas and the
+integration loop is live), and when nothing has been written to the
+console at the error or warning level, no exception has gone uncaught and
+no request has failed; a build that is missing its module, or a binding
+that starts printing a deprecation notice, fails it within a few seconds.
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
@@ -241,7 +253,8 @@ of the time it would on one (0.36 s against 1.16 s on four cores).
 * **Integrators:** leapfrog KDK (2nd order, 1 force evaluation per step),
   Yoshida 4 (3 evaluations), PEFRL (4 evaluations, smallest error constant),
   RK4 (4 evaluations, non-symplectic). Fixed step or adaptive
-  `Δt = η · min_ij sqrt(r_ij³ / G(m_i + m_j))`.
+  `Δt = η · min_ij sqrt((r_ij² + ε²)^{3/2} / G(m_i + m_j))`, a fraction of
+  the shortest softened two-body dynamical time.
 * **Conservation tracking:** energy, momentum and angular momentum drift
   relative to a baseline, net of collision bookkeeping; the diagnostics
   gather their O(N) sums in one pass, the potential allocates nothing, and
@@ -279,9 +292,11 @@ explicitly or by Keplerian elements relative to a body listed above them.
 Every key is optional, and a key the code does not know is an error that
 names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
 ... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
-place. The unit names in the comments below each have longer spellings too
-(`kilometre`, `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`,
-`hours`, `years`, ...); `units.rs` lists them all.
+place; `dt` and `[simulation.adaptive]` are alternatives, and a file that
+gives both is refused rather than run with one of them. The unit names in
+the comments below each have longer spellings too (`kilometre`,
+`astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
+`years`, ...); `units.rs` lists them all.
 
 ```toml
 name = "Sun, Earth and a comet"
@@ -518,7 +533,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 158 unit tests and a doctest, among them:
+`cargo test --workspace` runs 161 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -574,10 +589,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   step.
 * A scenario file whose custom material has a coefficient of restitution
   outside [0, 1] is refused when it is built, naming the body and the
-  property; a misspelt key in any table (`v_inf`, `intergrator`,
-  `[simulaton]`, `eccentricity` in an orbit) is refused by name when it is
-  parsed, and every file in `scenarios/` loads and builds under that rule
-  and agrees, key for key, with the preset it was written from.
+  property, and so is one that gives a `dt` beside `[simulation.adaptive]`,
+  which ran with the adaptive step and ignored the `dt`; a misspelt key in
+  any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
+  orbit) is refused by name when it is parsed, and every file in
+  `scenarios/` loads and builds under that rule and agrees, key for key,
+  with the preset it was written from.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -631,9 +648,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   material, name and direction rather than dropping them; the command line
   is split like a shell's, so `show "Star 1"`, `set 'Star 1' name="Star
   One"` and `remove Star\ 2` reach the bodies whose names have spaces in
-  them, and an unclosed quote is refused. `set` applies its properties in a
-  fixed order, so `mass=` and `radius=` together give exactly that mass and
-  radius whichever is typed first, an unknown key changes nothing, and a
+  them, and an unclosed quote is refused; a vector or range typed with
+  spaces after its commas or colons (`pos="1, 2, 3"` in quotes, `--b "19 :
+  24 : 41"` on the command line) is read as its numbers, where `' 2'` was
+  refused as not a number. `set` applies its properties in a fixed order,
+  so `mass=` and `radius=` together give exactly that mass and radius
+  whichever is typed first, an unknown key changes nothing, and a
   rename onto a name in use is refused; a body added or `set` with `mass=`
   and `radius=` is built as a scenario table builds it, through the one
   builder in core, so its custom material keeps the base material's colour,
@@ -654,6 +674,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   writes, quoted as RFC 4180 has it, where it split its row into nine.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
+* **The web build** is opened in a headless Chromium by `scripts/check.mjs`
+  after `scripts/build.mjs` has made it: the static site and the one-file
+  page must each start the simulator, draw the interface on a sized canvas
+  and move the picture over a second of running, with nothing on the
+  console at the error or warning level, no uncaught exception and no
+  failed request.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
@@ -689,4 +715,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   side panel toggled, the window resized, full screen on the web, where
   the picture stayed the size it was, lost in the middle of the screen),
   while one they have zoomed or panned keeps its scale and centre through
-  a resize until Fit view starts afresh.
+  a resize until Fit view starts afresh, and a dt typed as zero, less or
+  infinite goes back to the value before it with an error, the bar still
+  applied to the policy, where it left the policy as it was and the
+  adaptive box could be ticked over a run of fixed steps.

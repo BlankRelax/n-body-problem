@@ -1,0 +1,218 @@
+// Opens the web build in a headless browser and fails on anything a visitor's
+// console would show.
+//
+//   node scripts/build.mjs && node scripts/check.mjs
+//
+// dist/ and dist-single/ are served over HTTP on a port of the machine's
+// choosing (a module script and a WebAssembly fetch will not load from
+// file://), and each page is opened in Playwright's Chromium:
+//
+//   dist/index.html                 the static site, module and bindings fetched
+//   dist-single/n-body-problem.html the one-file build, the module inlined
+//
+// A page passes when the simulator is up, that is `start(container)` has
+// resolved (the container then carries the class `nbody-host`), its canvas
+// has a size and a screenshot shows the interface drawn on it; when the
+// picture has changed after a second of running (space starts the run, so
+// the keyboard reaches the canvas and the integration loop is live); and
+// when nothing has been written to the console at the error or warning
+// level, no exception has gone uncaught and no request has failed or been
+// answered with a 4xx or 5xx. Warnings count too: the generated bindings
+// print a deprecation notice as a warning when they are called the old way,
+// and a page that is clean today should stay so. The one exception is a
+// performance note from the GPU driver ("GPU stall due to ReadPixels"): a
+// headless browser without a GPU reads the WebGL canvas back to the
+// processor to composite it and says so, which tells nothing about the page.
+//
+// Needs Playwright with its Chromium (`npm install playwright && npx
+// playwright install chromium` where they are not installed already).
+
+import { createServer } from 'node:http';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Loaded the CommonJS way, which finds a Playwright installed globally (or
+// named in NODE_PATH) as well as one in a node_modules beside this script;
+// an `import` from a bare specifier would look beside the script only.
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const SITES = {
+  '/': join(ROOT, 'dist'),
+  '/single/': join(ROOT, 'dist-single'),
+};
+const PAGES = [
+  { url: '/index.html', label: 'dist/index.html' },
+  { url: '/single/n-body-problem.html', label: 'dist-single/n-body-problem.html' },
+];
+// How long the simulator may take to start on a cold, slow machine: the
+// browser compiles the module on the way in.
+const START_TIMEOUT_MS = 90_000;
+// How long the simulation runs, for errors that come with the first steps
+// and for the picture to change.
+const RUN_MS = 1_500;
+// Shares of the screenshot that must differ from a blank canvas, and must
+// have changed over the run: the interface covers nearly half of it, and a
+// second of the Solar System moves the inner planets and the clock.
+const MIN_DRAWN = 0.01;
+const MIN_MOVED = 0.0005;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+for (const dir of Object.values(SITES)) {
+  if (!existsSync(dir)) {
+    console.error(`${dir} is missing: run \`node scripts/build.mjs\` first`);
+    process.exit(2);
+  }
+}
+
+// --- a static file server for the two build directories --------------------------
+const server = createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  const prefix = Object.keys(SITES)
+    .filter((p) => path.startsWith(p))
+    .sort((a, b) => b.length - a.length)[0];
+  const root = SITES[prefix];
+  // Resolve inside the directory only: a `..` in the path must not leave it.
+  const file = resolve(root, '.' + normalize('/' + path.slice(prefix.length)));
+  if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end(`not found: ${path}`);
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+  createReadStream(file).pipe(res);
+});
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+// Compare two screenshots in the page (the browser decodes the PNGs): the
+// share of the first that differs from its top-left pixel, and the share
+// that differs between the two.
+async function compare(page, before, after) {
+  return page.evaluate(
+    async ([a, b]) => {
+      const pixels = async (data) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, c.width, c.height).data;
+      };
+      const [pa, pb] = [await pixels(a), await pixels(b)];
+      const differs = (p, i, r, g, bl) => Math.abs(p[i] - r) + Math.abs(p[i + 1] - g) + Math.abs(p[i + 2] - bl) > 24;
+      let drawn = 0;
+      let moved = 0;
+      for (let i = 0; i < pa.length; i += 4) {
+        drawn += differs(pa, i, pa[0], pa[1], pa[2]);
+        moved += differs(pb, i, pa[i], pa[i + 1], pa[i + 2]);
+      }
+      return { drawn: drawn / (pa.length / 4), moved: moved / (pa.length / 4) };
+    },
+    [before, after],
+  );
+}
+
+// --- the browser ------------------------------------------------------------------
+const browser = await chromium.launch();
+let failures = 0;
+try {
+  for (const { url, label } of PAGES) {
+    const page = await browser.newPage();
+    const problems = [];
+    const seen = [];
+    page.on('console', (msg) => {
+      seen.push(`${msg.type()}: ${msg.text()}`);
+      const driverNote = /GL Driver Message \([^)]*Performance/.test(msg.text());
+      if ((msg.type() === 'error' || msg.type() === 'warning') && !driverNote) {
+        problems.push(`console.${msg.type()}: ${msg.text()}`);
+      }
+    });
+    page.on('pageerror', (err) => problems.push(`uncaught: ${err.message}`));
+    page.on('requestfailed', (req) => problems.push(`request failed: ${req.url()} (${req.failure()?.errorText})`));
+    page.on('response', (resp) => {
+      if (resp.status() >= 400) {
+        problems.push(`HTTP ${resp.status()}: ${resp.url()}`);
+      }
+    });
+
+    const started = Date.now();
+    let summary = '';
+    try {
+      await page.goto(origin + url, { waitUntil: 'load' });
+      // Up: `start()` has resolved and the first frame has sized the canvas.
+      // Given up: the page's own fallback text stands where the canvas was.
+      await page.waitForFunction(
+        () => {
+          const game = document.getElementById('game');
+          const canvas = game?.querySelector(':scope > canvas.nbody-canvas');
+          const up = game?.classList.contains('nbody-host') && canvas instanceof HTMLCanvasElement && canvas.width > 0 && canvas.height > 0;
+          return up || (!canvas && (game?.textContent ?? '').trim() !== '');
+        },
+        null,
+        { timeout: START_TIMEOUT_MS },
+      );
+      const canvas = page.locator('#game.nbody-host > canvas.nbody-canvas');
+      if ((await canvas.count()) === 0) {
+        throw new Error('the simulator did not start');
+      }
+      const startup = (Date.now() - started) / 1000;
+      // Let the first frames draw, then run the simulation for a moment:
+      // space toggles run and pause once the canvas has the keyboard.
+      await page.waitForTimeout(RUN_MS / 3);
+      const before = (await page.screenshot()).toString('base64');
+      const box = await canvas.boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(RUN_MS);
+      const after = (await page.screenshot()).toString('base64');
+      const size = await canvas.evaluate((c) => ({ width: c.width, height: c.height }));
+      const { drawn, moved } = await compare(page, before, after);
+      if (drawn < MIN_DRAWN) {
+        problems.push(`the canvas shows one flat colour: ${(100 * drawn).toFixed(2)}% of the screenshot differs from its corner`);
+      }
+      if (moved < MIN_MOVED) {
+        problems.push(`the picture did not change over ${RUN_MS} ms of running: ${(100 * moved).toFixed(3)}% of the pixels differ`);
+      }
+      summary = `canvas ${size.width}×${size.height}, up after ${startup.toFixed(1)} s, ${(100 * drawn).toFixed(0)}% drawn, ${(
+        100 * moved
+      ).toFixed(2)}% changed over ${RUN_MS} ms of running`;
+    } catch (err) {
+      const text = await page.locator('#game').textContent().catch(() => '');
+      problems.push(`${err.message.split('\n')[0]}${text?.trim() ? ` (the page says: ${text.trim()})` : ''}`);
+    }
+    await page.close();
+
+    if (problems.length === 0) {
+      console.log(`ok    ${label}: ${summary}, ${seen.length} console message${seen.length === 1 ? '' : 's'}`);
+    } else {
+      failures += 1;
+      console.log(`FAIL  ${label}${summary ? `: ${summary}` : ''}`);
+      for (const p of problems) {
+        console.log(`      ${p}`);
+      }
+      for (const s of seen) {
+        console.log(`      (console) ${s}`);
+      }
+    }
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(failures === 0 ? 0 : 1);
