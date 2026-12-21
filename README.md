@@ -533,7 +533,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 163 unit tests and a doctest, among them:
+`cargo test --workspace` runs 164 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -610,11 +610,15 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   exchange with the planet it was thrown from.
 * The bodies a visit unbound are worked out when a report asks, from the
   state at that moment: none while everything stays bound, the one planet
-  thrown above its escape speed afterwards. The names the tracker reports
-  (the nearest surface, the Hill sphere it is in) are copied only when they
-  change, not on every step of a run. A body the projectile struck, whether
-  it was swallowed, did the swallowing or bounced, was reached at a gap of
-  zero, not at the last gap seen before the contact.
+  thrown above its escape speed afterwards. Their energies are gathered in
+  one pass over the pairs, each the one-body sum's to round-off, where a
+  pass per body cost the 244-body galaxy's projectile panel 365 µs a frame
+  against 730 µs for a step of the simulation (155 µs now). The names the
+  tracker reports (the nearest surface, the Hill sphere it is in) are
+  copied only when they change, not on every step of a run. A body the
+  projectile struck, whether it was swallowed, did the swallowing or
+  bounced, was reached at a gap of zero, not at the last gap seen before
+  the contact.
 * **Jupiter encounter regimes:** the default lag captures, zero lag merges,
   +4.5° ejects. A capture ends `run_projectile` but not the tracking: the
   rogue planet's orbits are counted after it (11 in the next 150 years)

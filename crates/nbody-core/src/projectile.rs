@@ -516,13 +516,53 @@ fn specific_energy_relative(system: &NBodySystem, idx: usize) -> Option<(f64, Ve
     Some((0.5 * v.norm_sq() + scale * potential, r, v, m_rest))
 }
 
+/// The specific energy of [`specific_energy_relative`] for every body at
+/// once, into `out` (NaN for a body with no other mass to be relative to).
+/// One pass over the pairs gathers every body's potential, the totals give
+/// each its rest-of-system barycentre, so the whole system costs what three
+/// bodies cost one at a time; `displaced` reads this for every original
+/// body a report asks about, and the GUI's projectile panel asks every
+/// frame.
+fn specific_energies_relative(system: &NBodySystem, out: &mut Vec<f64>) {
+    let bodies = system.bodies();
+    let (mut m_total, mut p_total) = (0.0, Vec3::ZERO);
+    for b in bodies {
+        m_total += b.mass();
+        p_total += b.momentum();
+    }
+    // First the potential sums Σ_k≠j m_k / d_jk, each pair visited once.
+    out.clear();
+    out.resize(bodies.len(), 0.0);
+    for (i, a) in bodies.iter().enumerate() {
+        for (j, b) in bodies.iter().enumerate().skip(i + 1) {
+            let d = a.position.distance(b.position);
+            if d > 0.0 {
+                out[i] += b.mass() / d;
+                out[j] += a.mass() / d;
+            }
+        }
+    }
+    for (b, e) in bodies.iter().zip(out.iter_mut()) {
+        let m_rest = m_total - b.mass();
+        *e = if m_rest > 0.0 {
+            let v = b.velocity - (p_total - b.momentum()) / m_rest;
+            let scale = (m_rest + b.mass()) / m_rest;
+            0.5 * v.norm_sq() - scale * system.g * *e
+        } else {
+            f64::NAN
+        };
+    }
+}
+
 impl ProjectileTracker {
     fn new(system: &NBodySystem, id: BodyId, original_ids: Vec<BodyId>, start_distance: f64, v_inf: f64, direction: Vec3) -> Self {
+        let mut energies = Vec::new();
+        specific_energies_relative(system, &mut energies);
         let initially_bound = original_ids
             .iter()
             .map(|&oid| {
                 let idx = system.index_of(oid).expect("original id present");
-                (oid, specific_energy_relative(system, idx).map(|e| e.0 < 0.0).unwrap_or(false))
+                (oid, energies[idx] < 0.0)
             })
             .collect();
         let name = system.get(id).map(|b| b.name.clone()).unwrap_or_default();
@@ -747,20 +787,21 @@ impl ProjectileTracker {
     /// order they had then.
     ///
     /// Computed on request rather than kept up to date by [`update`](Self::update):
-    /// it costs a pass over every pair (one specific energy per original
-    /// body), nothing in the verdict depends on it, and it is only ever read
-    /// in reports.
+    /// it costs a pass over every pair (`specific_energies_relative`, one
+    /// visit per pair for every original body together), nothing in the
+    /// verdict depends on it, and it is read in reports and by the GUI's
+    /// projectile panel, once a frame.
     pub fn displaced(&self, system: &NBodySystem) -> Vec<String> {
+        let mut energies = Vec::new();
+        specific_energies_relative(system, &mut energies);
         let mut out = Vec::new();
         for &(oid, was_bound) in &self.initially_bound {
             if !was_bound {
                 continue;
             }
             if let Some(j) = system.index_of(oid) {
-                if let Some((e, ..)) = specific_energy_relative(system, j) {
-                    if e > 0.0 {
-                        out.push(system.bodies()[j].name.clone());
-                    }
+                if energies[j] > 0.0 {
+                    out.push(system.bodies()[j].name.clone());
                 }
             }
         }
@@ -1106,6 +1147,38 @@ mod tests {
         s.get_mut(p2).unwrap().velocity *= 3.0;
         assert_eq!(tracker.displaced(&s), vec!["P2".to_string()]);
         assert!(tracker.summary(&s).contains("unbound by the encounter: P2"));
+    }
+
+    /// The energies `displaced` reads for every original body are gathered
+    /// in one pass over the pairs; each must be the one-body function's to
+    /// round-off (the sums run in another order), for a heavy body among
+    /// light ones as well, where the rest-of-system barycentre is a small
+    /// difference of two large momenta. A pass over the whole 244-body
+    /// galaxy preset took three passes' worth of work per body before,
+    /// 365 µs a call against 730 µs for a step of the simulation.
+    #[test]
+    fn energies_in_one_pass_match_the_one_body_function() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(21);
+        let mut s = NBodySystem::new(1.3);
+        for k in 0..40 {
+            let p = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            let v = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0));
+            let mass = if k == 7 { 500.0 } else { rng.gen_range(0.1..1.0) };
+            s.add(Body::uniform(format!("b{k}"), Material::Rock, mass, p, v).unwrap());
+        }
+        let mut all = Vec::new();
+        specific_energies_relative(&s, &mut all);
+        assert_eq!(all.len(), s.len());
+        for (j, e) in all.iter().enumerate() {
+            let (one, ..) = specific_energy_relative(&s, j).unwrap();
+            assert!((e / one - 1.0).abs() < 1e-12, "body {j}: {e} against {one}");
+        }
+        // A lone body has nothing to be relative to, in either form.
+        let mut lone = NBodySystem::new(1.0);
+        lone.add(Body::uniform("a", Material::Rock, 1.0, Vec3::ZERO, Vec3::X).unwrap());
+        specific_energies_relative(&lone, &mut all);
+        assert!(all[0].is_nan() && specific_energy_relative(&lone, 0).is_none());
     }
 
     #[test]

@@ -1727,7 +1727,10 @@ impl App {
                 self.sim.reset_baseline();
             }
         });
-        if let Some(t) = self.sim.trackers.last().cloned() {
+        // Borrowed, not cloned: the panel is drawn every frame, and a copy
+        // of the tracker is two vectors as long as the system and a few
+        // strings each time.
+        if let Some(t) = self.sim.trackers.last() {
             ui.separator();
             let (label, colour) = match &t.outcome {
                 Outcome::Captured { .. } => (if t.launched { "BOUND ORBIT" } else { "CAPTURED" }, Color32::from_rgb(90, 220, 120)),
