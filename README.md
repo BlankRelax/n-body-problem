@@ -533,7 +533,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 161 unit tests and a doctest, among them:
+`cargo test --workspace` runs 163 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -695,7 +695,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   on, choosing the pair's secondary as Lagrange primary swaps the two, the
   Step button logs the merger it steps into and records the energy error,
   mass units read as names, the Barycentre button carries the trails, the
-  view's centre and the launch point along with the bodies, a wheel fling
+  view's centre and the launch point along with the bodies, a frame that
+  takes no step (a step every ten frames at a low speed) adds no sample to
+  the energy sparkline, which scrolled on while the clock stood still, and
+  the Step button declines a step nothing bounds, saying why, where it
+  booked a trail point and a sample for a step not taken, a wheel fling
   of any size leaves the zoom positive, the scenario's description is
   shown under the top bar and stays through Reset, the Lagrange panel
   quotes the Sun–Jupiter saddle doubling times (0.49 yr at L1, 26 yr at L3),
