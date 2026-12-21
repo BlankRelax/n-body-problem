@@ -627,10 +627,20 @@ impl App {
         self.running = on;
     }
 
-    /// The Step button: one whole step, from which the running target carries on.
+    /// The Step button: one whole step, from which the running target
+    /// carries on. A step the policy leaves unbounded (an adaptive step
+    /// with no cap on a system where no pair pulls or closes, from a file
+    /// with `[simulation.adaptive]` and no `dt_max`) is declined, as the
+    /// shell declines it: nothing moved, so no trail point and no energy
+    /// sample are booked, and the error says why.
     fn step_once(&mut self) {
         let n_before = self.sim.collisions.len();
-        self.sim.step();
+        if self.sim.step() <= 0.0 {
+            self.error = Some(
+                "nothing bounds the adaptive step: with no cap on dt and no two bodies pulling on or closing on each other it would be infinite; run instead, or give dt a value".into(),
+            );
+            return;
+        }
         self.sim_target = self.sim.system.time;
         self.push_trails();
         self.after_steps(n_before);
@@ -686,7 +696,13 @@ impl App {
         }
         self.lagging = steps >= self.max_steps_per_frame;
         self.steps_last_frame = steps;
-        self.after_steps(n_before);
+        // A frame that took no step (the speed set so low that one comes
+        // every few frames) has nothing new to log or record: a sample a
+        // frame scrolled the sparkline's history on while the clock stood
+        // still, and out of sight within ten seconds.
+        if steps > 0 {
+            self.after_steps(n_before);
+        }
     }
 
     fn push_trails(&mut self) {
@@ -1711,7 +1727,10 @@ impl App {
                 self.sim.reset_baseline();
             }
         });
-        if let Some(t) = self.sim.trackers.last().cloned() {
+        // Borrowed, not cloned: the panel is drawn every frame, and a copy
+        // of the tracker is two vectors as long as the system and a few
+        // strings each time.
+        if let Some(t) = self.sim.trackers.last() {
             ui.separator();
             let (label, colour) = match &t.outcome {
                 Outcome::Captured { .. } => (if t.launched { "BOUND ORBIT" } else { "CAPTURED" }, Color32::from_rgb(90, 220, 120)),
@@ -2683,6 +2702,62 @@ mod tests {
             assert!(app.lagging);
             assert!(app.sim_target <= app.sim.system.time + budget);
         }
+    }
+
+    /// The energy sparkline is a history of the run, not of the clock on
+    /// the wall. At a speed that buys a tenth of a step per frame, a step
+    /// comes every ten frames; a frame that takes none adds no sample,
+    /// where it added one a frame and scrolled the real history out of
+    /// the 600 kept within ten seconds. Frames that step still add one each.
+    #[test]
+    fn frames_without_a_step_add_no_energy_sample() {
+        let mut app = App::new();
+        let TimestepPolicy::Fixed { dt } = app.sim.config().timestep else { panic!("the solar system has a fixed step") };
+        let frame = 1.0 / 60.0;
+        app.time_scale = 0.1 * dt / app.units.time / frame;
+        let samples = app.energy_history.len();
+        let (mut stepped, mut idle) = (0, 0);
+        for _ in 0..30 {
+            let before = app.sim.steps;
+            app.advance_frame(frame);
+            if app.sim.steps > before {
+                stepped += 1;
+            } else {
+                idle += 1;
+            }
+        }
+        assert_eq!((stepped, idle), (3, 27));
+        assert_eq!(app.energy_history.len(), samples + stepped);
+        app.time_scale = 10.0 * dt / app.units.time / frame;
+        app.advance_frame(frame);
+        assert_eq!(app.energy_history.len(), samples + stepped + 1);
+    }
+
+    /// The Step button declines a step nothing bounds (an adaptive policy
+    /// without dt_max on a lone body), as the shell does: it booked a trail
+    /// point and an energy sample for a step that was not taken, and said
+    /// nothing; now nothing is booked and the error says why.
+    #[test]
+    fn step_button_declines_an_unbounded_step_and_says_why() {
+        let mut app = App::new();
+        app.clear_all();
+        app.sim.set_timestep(TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: f64::INFINITY });
+        app.sim.system.add(Body::uniform("Drifter", Material::Rock, 1e20, Vec3::ZERO, Vec3::X).expect("body"));
+        app.sim.reset_baseline();
+        app.trails.clear();
+        let (samples, lines) = (app.energy_history.len(), app.log.len());
+        app.step_once();
+        assert_eq!((app.sim.steps, app.sim.system.time), (0, 0.0));
+        assert_eq!((app.energy_history.len(), app.log.len()), (samples, lines));
+        assert!(app.trails.values().all(|t| t.is_empty()), "{:?}", app.trails);
+        assert!(app.error.as_deref().is_some_and(|e| e.contains("nothing bounds the adaptive step")), "{:?}", app.error);
+        // A bounded step is taken and booked as before.
+        app.error = None;
+        app.sim.set_timestep(TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: 3600.0 });
+        app.step_once();
+        assert!(app.error.is_none());
+        assert_eq!((app.sim.steps, app.sim.system.time, app.energy_history.len()), (1, 3600.0, samples + 1));
+        assert_eq!(app.trails.values().map(|t| t.len()).sum::<usize>(), 1);
     }
 
     /// An adaptive policy without dt_max (a scenario file's default) has
