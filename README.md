@@ -465,11 +465,13 @@ save my_system.toml
   any displaced bodies update as it flies. The outcome sweep runs a grid
   of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
-  of energy / momentum / angular momentum, an energy-error sparkline and the
-  event log (collisions, launches).
+  of energy / momentum / angular momentum, a warning when the speed asks
+  for more steps than a frame's 30 ms can take, an energy-error sparkline
+  and the event log (collisions, launches).
 * **Canvas:** drag to pan, scroll to zoom, right-drag to tilt into 3-D,
-  click to select (the selected body's osculating orbit is drawn), space to
-  run/pause, F to fit, Delete to remove, F11 for full screen; in aim mode,
+  click a body, anywhere on its disc, to select it (its osculating orbit is
+  drawn), space to run/pause, F to fit, Delete to remove, F11 for full
+  screen; in aim mode,
   click places the launch point, drag fires, shift-drag pans, Esc clears.
   Until you pan, zoom or tilt it, the view is fitted again whenever the
   canvas changes size (a side panel toggled, the window resized, full
@@ -526,14 +528,15 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   single-threaded.
 * Adaptive stepping is global (one Δt for all bodies) and breaks exact
   symplecticity; use it for few-body encounters, not for long cluster runs.
-* The GUI runs the integration on the UI thread and caps the work per frame,
-  so very expensive settings will slow the display rather than the clock.
+* The GUI runs the integration on the UI thread and gives it 30 ms of each
+  frame at most, so very expensive settings slow the clock rather than the
+  display, which says so in the bottom panel.
 
 ---
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 164 unit tests and a doctest, among them:
+`cargo test --workspace` runs 167 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -692,7 +695,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   "Clear all" forgets the ids that pointed into the old system so a body can
   be added to the empty canvas, a body combo drops a deleted body's id,
   sixty frames of a fixed-step run are whole steps only (the remainder
-  carried over, capped frames leaving no backlog), the co-rotating view's
+  carried over, capped frames leaving no backlog), a frame whose 30 ms run
+  out stops stepping there, says so and does not chase the lost time
+  afterwards, the co-rotating view's
   turn is that of the positions the canvas draws, the 200-body Plummer
   cluster keeps 750 trail points per body and hands the painter no more
   than it stores, a name typed for a body is kept when the selection moves
@@ -726,4 +731,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   a resize until Fit view starts afresh, and a dt typed as zero, less or
   infinite goes back to the value before it with an error, the bar still
   applied to the policy, where it left the policy as it was and the
-  adaptive box could be ticked over a run of fixed steps.
+  adaptive box could be ticked over a run of fixed steps, and a body
+  zoomed in on until its centre lies off the canvas is drawn while its
+  disc still covers any of it, where it vanished as off-screen, a click
+  anywhere on that disc selecting it rather than only one within 14
+  points of its centre.

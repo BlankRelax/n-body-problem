@@ -94,6 +94,30 @@ const SCALE_MAX: f64 = 1e12;
 /// A row of three component drags needs about this much room, in points;
 /// a narrower panel stacks them.
 const VEC3_ROW_WIDTH: f32 = 200.0;
+/// Wall-clock time the steps of one frame may take, seconds. The speed
+/// slider can ask for far more than a frame can do (its top, 1e5 time units
+/// a second, is a hundred thousand steps a frame for a fixed-step cluster
+/// whose step takes most of a millisecond), and the step cap alone left such
+/// a frame running for seconds while the page hung. The display keeps to
+/// some twenty frames a second at worst and the clock falls behind instead,
+/// which the bottom panel says.
+const FRAME_STEP_BUDGET: f64 = 0.03;
+
+/// Seconds on a monotonic clock, for timing a frame's work: the page's
+/// `performance.now()` on the web, where std's `Instant` is not available
+/// (zero if the page has no `performance`, so the step cap alone applies),
+/// and the time since the first call elsewhere.
+fn now_seconds() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now() / 1e3)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    }
+}
 
 /// Compact number formatting for labels.
 fn sig(x: f64) -> String {
@@ -470,6 +494,9 @@ impl App {
                 self.orbit_target = self.new_around;
                 self.sim = Simulation::new(built.system, built.config);
                 self.sim_target = self.sim.system.time;
+                // The new scenario's steps may cost far more than the old
+                // one's: the first frame reads its clock every step.
+                self.steps_last_frame = 0;
                 self.last_diag = None;
                 let hints = scenario.view.clone();
                 self.scenario = scenario;
@@ -666,20 +693,40 @@ impl App {
         }
     }
 
+    /// The steps of one frame, which stop when the frame's simulated time is
+    /// covered, at the step cap, or once [`FRAME_STEP_BUDGET`] of wall-clock
+    /// time has gone by.
     fn advance_frame(&mut self, real_dt: f64) {
+        let started = now_seconds();
+        self.advance_frame_until(real_dt, &mut || now_seconds() - started >= FRAME_STEP_BUDGET);
+    }
+
+    /// [`advance_frame`](Self::advance_frame) with the frame's deadline
+    /// given: `out_of_time` is asked between steps whether the frame's time
+    /// is up. It is asked every step while steps are few and dear and every
+    /// few dozen while they are many and cheap, judged by the last frame, so
+    /// that reading the clock costs little either way; a frame always takes
+    /// at least one step, so the clock moves whatever the deadline says.
+    fn advance_frame_until(&mut self, real_dt: f64, out_of_time: &mut dyn FnMut() -> bool) {
         let budget = self.time_scale * self.units.time * real_dt.clamp(0.0, 0.1);
         let now = self.sim.system.time;
         // The target carries on from where the last frame left it, so the
         // fraction of a step that frame overshot comes off this frame's
         // budget and no step is ever cut short. A frame that could not keep
-        // up (the step cap) starts afresh from the clock instead of chasing
-        // its backlog.
+        // up (the step cap, or its time) starts afresh from the clock instead
+        // of chasing its backlog.
         self.sim_target = (self.sim_target + budget).min(now + budget);
         let target = self.sim_target;
         let trail_interval = self.trail_interval();
         let n_before = self.sim.collisions.len();
+        let check_every = (self.steps_last_frame / 128).clamp(1, 64);
         let mut steps = 0;
+        let mut timed_out = false;
         while self.sim.system.time < target && steps < self.max_steps_per_frame {
+            if steps > 0 && steps % check_every == 0 && out_of_time() {
+                timed_out = true;
+                break;
+            }
             let dt = self.sim.choose_dt();
             // Nothing bounds the step (an adaptive policy without dt_max,
             // and no pair pulling or closing): the motion is free, so the
@@ -694,7 +741,7 @@ impl App {
                 self.push_trails();
             }
         }
-        self.lagging = steps >= self.max_steps_per_frame;
+        self.lagging = timed_out || steps >= self.max_steps_per_frame;
         self.steps_last_frame = steps;
         // A frame that took no step (the speed set so low that one comes
         // every few frames) has nothing new to log or record: a sample a
@@ -1905,8 +1952,13 @@ impl App {
                 self.sim.conservation.angular_momentum_error(&d)
             ));
             if self.lagging {
+                let why = if self.steps_last_frame >= self.max_steps_per_frame {
+                    format!("capped at {} steps a frame", self.max_steps_per_frame)
+                } else {
+                    format!("{} steps a frame is all {} ms allows", self.steps_last_frame, (FRAME_STEP_BUDGET * 1e3).round())
+                };
                 ui.label(
-                    egui::RichText::new(format!("⚠ capped at {} steps/frame: lower the speed or raise dt", self.max_steps_per_frame))
+                    egui::RichText::new(format!("⚠ the clock falls behind: {why}; lower the speed or raise dt"))
                         .color(Color32::from_rgb(240, 170, 60)),
                 );
             }
@@ -2027,8 +2079,10 @@ impl App {
             }
         }
 
-        // Projected bodies, back to front.
-        let mut items: Vec<(usize, Pos2, f64)> = self
+        // Projected bodies, back to front, each with the radius it is drawn
+        // at: its physical radius at this zoom, or a few points when that is
+        // smaller, so that a small body can still be seen and clicked.
+        let mut items: Vec<(usize, Pos2, f64, f32)> = self
             .sim
             .system
             .bodies()
@@ -2036,16 +2090,20 @@ impl App {
             .enumerate()
             .map(|(i, b)| {
                 let (p, z) = self.view.project(b.position, rect);
-                (i, p, z)
+                let physical = (b.radius() * self.view.scale) as f32;
+                (i, p, z, physical.max(if b.kind == BodyKind::Star { 5.0 } else { 3.0 }))
             })
             .collect();
         items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
 
+        // The body under the pointer: one whose drawn disc holds it, or one
+        // whose centre lies within 14 points of it, the nearest centre
+        // winning (a moon in front of its planet's disc over the planet).
         let nearest = |mouse: Pos2| -> Option<usize> {
             let mut best: Option<(f32, usize)> = None;
-            for (i, p, _) in &items {
+            for (i, p, _, r) in &items {
                 let d = p.distance(mouse);
-                if d < 14.0 && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+                if d < r.max(14.0) && best.is_none_or(|(bd, _)| d < bd) {
                     best = Some((d, *i));
                 }
             }
@@ -2182,15 +2240,17 @@ impl App {
             }
         }
 
-        // Bodies.
+        // Bodies. One is skipped when its disc, with the rings and label
+        // about it, lies wholly off the canvas: zoomed in on a body's
+        // surface, its centre can be far off the canvas while the disc
+        // still covers it.
         let selected = self.selected;
-        for (i, p, _) in &items {
+        for (i, p, _, r) in &items {
             let b = &self.sim.system.bodies()[*i];
-            if !rect.expand(50.0).contains(*p) {
+            if !rect.expand(r + 50.0).contains(*p) {
                 continue;
             }
-            let physical = (b.radius() * self.view.scale) as f32;
-            let r = physical.max(if b.kind == BodyKind::Star { 5.0 } else { 3.0 });
+            let r = *r;
             let colour = c32(b.colour());
             painter.circle_filled(*p, r, colour);
             if b.kind == BodyKind::Star {
@@ -3374,5 +3434,142 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// Zoomed in on a body, its centre can be off the canvas while its disc
+    /// still covers part of it (the Sun filling the view from the left). A
+    /// body was skipped as off-screen by its centre alone, so the canvas
+    /// showed empty space where the disc should be; one whose disc stops
+    /// short of the canvas is still skipped.
+    #[test]
+    fn a_body_whose_disc_reaches_the_canvas_is_drawn_though_its_centre_is_off_it() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        // The discs drawn in the Sun's colour, as (centre, radius).
+        let discs = |app: &mut App| -> Vec<(Pos2, f32)> {
+            let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.fill == c32(sun.colour()) => Some((c.center, c.radius)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // A view the user has shaped, so the canvas does not fit it again:
+        // the Sun's centre 300 points left of the canvas and its disc 500
+        // points in radius, so 200 points of the disc lie on the canvas.
+        app.view_touched = true;
+        app.view.scale = 500.0 / sun.radius();
+        app.view.center = sun.position + Vec3::X * ((0.5 * rect.width() + 300.0) as f64 / app.view.scale);
+        let drawn = discs(&mut app);
+        assert_eq!(drawn.len(), 1, "{drawn:?}");
+        let (centre, radius) = drawn[0];
+        assert!((centre.x + 300.0).abs() < 1.0 && (centre.y - rect.center().y).abs() < 1.0, "{centre:?}");
+        assert!((radius - 500.0).abs() < 1.0, "{radius}");
+        // The same centre with a disc of 100 points: 200 points short of the canvas, and not drawn.
+        app.view.scale = 100.0 / sun.radius();
+        app.view.center = sun.position + Vec3::X * ((0.5 * rect.width() + 300.0) as f64 / app.view.scale);
+        assert!(discs(&mut app).is_empty());
+    }
+
+    /// A click anywhere on a body's drawn disc selects it, not only one
+    /// within 14 points of its centre: zoomed in on the Sun, a click on its
+    /// disc 60 points from the centre deselected everything (and in aim
+    /// mode put the launch point inside the Sun). A body drawn as a dot is
+    /// still picked from within 14 points of it.
+    #[test]
+    fn a_click_anywhere_on_a_drawn_disc_selects_the_body() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        let click = |app: &mut App, pos: Pos2| {
+            let button =
+                |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            frame(app, vec![button(false)]);
+        };
+        // The Sun at the centre of the canvas, its disc 100 points in radius.
+        app.view_touched = true;
+        app.view.scale = 100.0 / sun.radius();
+        app.view.center = sun.position;
+        frame(&mut app, vec![]); // the canvas learns its rect
+        let centre = rect.center();
+        click(&mut app, centre + Vec2::new(60.0, 0.0));
+        assert_eq!(app.selected, Some(sun.id()), "a click on the disc, 60 points from its centre");
+        click(&mut app, centre + Vec2::new(130.0, 0.0));
+        assert_eq!(app.selected, None, "a click 30 points outside the disc");
+        // Zoomed out, the Sun is a dot of 5 points: the old reach of 14 points applies.
+        app.view.scale = 1.0 / sun.radius();
+        frame(&mut app, vec![]);
+        click(&mut app, centre + Vec2::new(10.0, 0.0));
+        assert_eq!(app.selected, Some(sun.id()), "a click 10 points from a dot");
+        click(&mut app, centre + Vec2::new(20.0, 0.0));
+        assert_eq!(app.selected, None, "a click 20 points from a dot");
+    }
+
+    /// A frame's steps stop when its wall-clock time is up, not only at the
+    /// step cap: the speed slider can ask a cluster for thousands of steps
+    /// a frame at most of a millisecond each, and the display then hung for
+    /// seconds at a time. A frame whose clock never runs out takes every
+    /// step it is owed; one whose clock runs out stops there, says so and
+    /// does not chase the lost time afterwards; and one told its time is up
+    /// at once still takes a step, so the clock moves.
+    #[test]
+    fn a_frame_stops_stepping_when_its_time_is_up() {
+        let mut app = App::new();
+        let TimestepPolicy::Fixed { dt } = app.sim.config().timestep else { panic!("the solar system has a fixed step") };
+        let frame = 1.0 / 60.0;
+        // Some 1,300 steps a frame asked for, well under the step cap.
+        app.time_scale *= 100.0;
+        let budget = app.time_scale * app.units.time * frame;
+        assert!(budget / dt > 1000.0 && budget / dt < app.max_steps_per_frame as f64);
+        // A first frame reads the clock every step, having no frame to judge
+        // the cost of a step by; the next reads it every few dozen steps.
+        app.advance_frame_until(frame, &mut || false);
+        let mut readings = 0;
+        app.advance_frame_until(frame, &mut || {
+            readings += 1;
+            false
+        });
+        assert!(!app.lagging);
+        // Within a step of the budget: the first frame's overshoot carried over.
+        assert!((app.steps_last_frame as f64 - budget / dt).abs() <= 1.0, "{} steps for {}", app.steps_last_frame, budget / dt);
+        assert!(readings > 10 && readings < app.steps_last_frame / 4, "{readings} readings over {} steps", app.steps_last_frame);
+        let owed = app.steps_last_frame;
+        let t = app.sim.system.time;
+        readings = 0;
+        app.advance_frame_until(frame, &mut || {
+            readings += 1;
+            readings >= 5
+        });
+        assert!(app.lagging);
+        assert!(app.steps_last_frame >= 5 && app.steps_last_frame < owed / 4, "{} steps", app.steps_last_frame);
+        assert!(app.sim.system.time - t < 0.5 * budget);
+        assert!(((app.sim.system.time - t) / (app.steps_last_frame as f64 * dt) - 1.0).abs() < 1e-9, "whole steps only");
+        // The time lost is not owed: the next frame covers one budget from the clock as it stands.
+        let t = app.sim.system.time;
+        app.advance_frame_until(frame, &mut || false);
+        assert!(!app.lagging);
+        assert!(app.sim.system.time - t >= budget && app.sim.system.time - t < budget + dt);
+        // After a frame of few steps the clock is read every step, and a frame out of time at once takes one.
+        app.steps_last_frame = 3;
+        let t = app.sim.system.time;
+        app.advance_frame_until(frame, &mut || true);
+        assert!(app.lagging);
+        assert_eq!(app.steps_last_frame, 1);
+        assert!(((app.sim.system.time - t) / dt - 1.0).abs() < 1e-9, "one step of {dt}: {}", app.sim.system.time - t);
     }
 }
