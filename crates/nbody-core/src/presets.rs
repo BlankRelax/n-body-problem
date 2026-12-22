@@ -976,7 +976,7 @@ pub fn galaxy_collision() -> Scenario {
     disc("b", r_rel, v_rel, m2, 6, 1.2, 5.0, 30.0);
     Scenario {
         name: "Galaxy collision".into(),
-        description: "Two disc galaxies, 10 and 5 billion solar masses, each a point-mass nucleus dressed with rings of test stars (148 and 93) on circular orbits, approaching on a slow prograde orbit with a closest approach of 6 kpc about 300 Myr in. The passage draws out tidal tails and a bridge between them, in the manner of Toomre & Toomre (1972); being slightly bound, the pair falls back together and merges.".into(),
+        description: "Two disc galaxies, 10 and 5 billion solar masses, each a point-mass nucleus dressed with rings of test stars (148 and 93) on circular orbits, approaching on a slow prograde orbit with a closest approach of 6 kpc about 300 Myr in. The passage draws out tidal tails and a bridge between them, in the manner of Toomre & Toomre (1972). The pair is bound, but on an orbit of e = 0.9 with a period of 11 Gyr, so the run ends with the nuclei receding again towards 114 kpc apart; the test stars carry next to no mass, so there is no dynamical friction to bring them back sooner, as there is for real galaxies. A few stars plunge through a nucleus at the passage faster than the 0.5 Myr step can follow, which costs the energy budget a few per cent; the nuclei, a million times heavier, do not feel it.".into(),
         units,
         simulation: SimulationSpec {
             integrator: IntegratorKind::Yoshida4,
