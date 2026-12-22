@@ -468,8 +468,9 @@ save my_system.toml
   of energy / momentum / angular momentum, an energy-error sparkline and the
   event log (collisions, launches).
 * **Canvas:** drag to pan, scroll to zoom, right-drag to tilt into 3-D,
-  click to select (the selected body's osculating orbit is drawn), space to
-  run/pause, F to fit, Delete to remove, F11 for full screen; in aim mode,
+  click a body, anywhere on its disc, to select it (its osculating orbit is
+  drawn), space to run/pause, F to fit, Delete to remove, F11 for full
+  screen; in aim mode,
   click places the launch point, drag fires, shift-drag pans, Esc clears.
   Until you pan, zoom or tilt it, the view is fitted again whenever the
   canvas changes size (a side panel toggled, the window resized, full
@@ -726,4 +727,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   a resize until Fit view starts afresh, and a dt typed as zero, less or
   infinite goes back to the value before it with an error, the bar still
   applied to the policy, where it left the policy as it was and the
-  adaptive box could be ticked over a run of fixed steps.
+  adaptive box could be ticked over a run of fixed steps, and a body
+  zoomed in on until its centre lies off the canvas is drawn while its
+  disc still covers any of it, where it vanished as off-screen, a click
+  anywhere on that disc selecting it rather than only one within 14
+  points of its centre.

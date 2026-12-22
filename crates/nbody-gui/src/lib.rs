@@ -2027,8 +2027,10 @@ impl App {
             }
         }
 
-        // Projected bodies, back to front.
-        let mut items: Vec<(usize, Pos2, f64)> = self
+        // Projected bodies, back to front, each with the radius it is drawn
+        // at: its physical radius at this zoom, or a few points when that is
+        // smaller, so that a small body can still be seen and clicked.
+        let mut items: Vec<(usize, Pos2, f64, f32)> = self
             .sim
             .system
             .bodies()
@@ -2036,16 +2038,20 @@ impl App {
             .enumerate()
             .map(|(i, b)| {
                 let (p, z) = self.view.project(b.position, rect);
-                (i, p, z)
+                let physical = (b.radius() * self.view.scale) as f32;
+                (i, p, z, physical.max(if b.kind == BodyKind::Star { 5.0 } else { 3.0 }))
             })
             .collect();
         items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
 
+        // The body under the pointer: one whose drawn disc holds it, or one
+        // whose centre lies within 14 points of it, the nearest centre
+        // winning (a moon in front of its planet's disc over the planet).
         let nearest = |mouse: Pos2| -> Option<usize> {
             let mut best: Option<(f32, usize)> = None;
-            for (i, p, _) in &items {
+            for (i, p, _, r) in &items {
                 let d = p.distance(mouse);
-                if d < 14.0 && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+                if d < r.max(14.0) && best.is_none_or(|(bd, _)| d < bd) {
                     best = Some((d, *i));
                 }
             }
@@ -2182,15 +2188,17 @@ impl App {
             }
         }
 
-        // Bodies.
+        // Bodies. One is skipped when its disc, with the rings and label
+        // about it, lies wholly off the canvas: zoomed in on a body's
+        // surface, its centre can be far off the canvas while the disc
+        // still covers it.
         let selected = self.selected;
-        for (i, p, _) in &items {
+        for (i, p, _, r) in &items {
             let b = &self.sim.system.bodies()[*i];
-            if !rect.expand(50.0).contains(*p) {
+            if !rect.expand(r + 50.0).contains(*p) {
                 continue;
             }
-            let physical = (b.radius() * self.view.scale) as f32;
-            let r = physical.max(if b.kind == BodyKind::Star { 5.0 } else { 3.0 });
+            let r = *r;
             let colour = c32(b.colour());
             painter.circle_filled(*p, r, colour);
             if b.kind == BodyKind::Star {
@@ -3374,5 +3382,89 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// Zoomed in on a body, its centre can be off the canvas while its disc
+    /// still covers part of it (the Sun filling the view from the left). A
+    /// body was skipped as off-screen by its centre alone, so the canvas
+    /// showed empty space where the disc should be; one whose disc stops
+    /// short of the canvas is still skipped.
+    #[test]
+    fn a_body_whose_disc_reaches_the_canvas_is_drawn_though_its_centre_is_off_it() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        // The discs drawn in the Sun's colour, as (centre, radius).
+        let discs = |app: &mut App| -> Vec<(Pos2, f32)> {
+            let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.fill == c32(sun.colour()) => Some((c.center, c.radius)),
+                    _ => None,
+                })
+                .collect()
+        };
+        // A view the user has shaped, so the canvas does not fit it again:
+        // the Sun's centre 300 points left of the canvas and its disc 500
+        // points in radius, so 200 points of the disc lie on the canvas.
+        app.view_touched = true;
+        app.view.scale = 500.0 / sun.radius();
+        app.view.center = sun.position + Vec3::X * ((0.5 * rect.width() + 300.0) as f64 / app.view.scale);
+        let drawn = discs(&mut app);
+        assert_eq!(drawn.len(), 1, "{drawn:?}");
+        let (centre, radius) = drawn[0];
+        assert!((centre.x + 300.0).abs() < 1.0 && (centre.y - rect.center().y).abs() < 1.0, "{centre:?}");
+        assert!((radius - 500.0).abs() < 1.0, "{radius}");
+        // The same centre with a disc of 100 points: 200 points short of the canvas, and not drawn.
+        app.view.scale = 100.0 / sun.radius();
+        app.view.center = sun.position + Vec3::X * ((0.5 * rect.width() + 300.0) as f64 / app.view.scale);
+        assert!(discs(&mut app).is_empty());
+    }
+
+    /// A click anywhere on a body's drawn disc selects it, not only one
+    /// within 14 points of its centre: zoomed in on the Sun, a click on its
+    /// disc 60 points from the centre deselected everything (and in aim
+    /// mode put the launch point inside the Sun). A body drawn as a dot is
+    /// still picked from within 14 points of it.
+    #[test]
+    fn a_click_anywhere_on_a_drawn_disc_selects_the_body() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        let click = |app: &mut App, pos: Pos2| {
+            let button =
+                |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            frame(app, vec![button(false)]);
+        };
+        // The Sun at the centre of the canvas, its disc 100 points in radius.
+        app.view_touched = true;
+        app.view.scale = 100.0 / sun.radius();
+        app.view.center = sun.position;
+        frame(&mut app, vec![]); // the canvas learns its rect
+        let centre = rect.center();
+        click(&mut app, centre + Vec2::new(60.0, 0.0));
+        assert_eq!(app.selected, Some(sun.id()), "a click on the disc, 60 points from its centre");
+        click(&mut app, centre + Vec2::new(130.0, 0.0));
+        assert_eq!(app.selected, None, "a click 30 points outside the disc");
+        // Zoomed out, the Sun is a dot of 5 points: the old reach of 14 points applies.
+        app.view.scale = 1.0 / sun.radius();
+        frame(&mut app, vec![]);
+        click(&mut app, centre + Vec2::new(10.0, 0.0));
+        assert_eq!(app.selected, Some(sun.id()), "a click 10 points from a dot");
+        click(&mut app, centre + Vec2::new(20.0, 0.0));
+        assert_eq!(app.selected, None, "a click 20 points from a dot");
     }
 }
