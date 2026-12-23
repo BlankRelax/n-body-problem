@@ -2060,13 +2060,17 @@ impl App {
             let factor = zoom as f64 * (scroll as f64 * 0.002).exp();
             if factor != 1.0 {
                 if let Some(mouse) = response.hover_pos() {
-                    // Zoom about the cursor: keep the world point under the mouse fixed.
+                    // Zoom about the cursor: keep the world point under the
+                    // mouse fixed. Rescaled about the centre of the canvas,
+                    // that point lands at `after`; the picture is then moved
+                    // by `before - after` (a pan moves it by its argument,
+                    // as a drag does) to bring the point back under the mouse.
                     let before = Vec2::new(mouse.x - rect.center().x, mouse.y - rect.center().y);
                     let scale = (self.view.scale * factor).clamp(SCALE_MIN, SCALE_MAX);
                     let factor = scale / self.view.scale;
                     self.view.scale = scale;
                     let after = before * factor as f32;
-                    self.view.pan(after - before);
+                    self.view.pan(before - after);
                     self.view_touched = true;
                 }
             }
@@ -3571,5 +3575,52 @@ mod tests {
         assert!(app.lagging);
         assert_eq!(app.steps_last_frame, 1);
         assert!(((app.sim.system.time - t) / dt - 1.0).abs() < 1e-9, "one step of {dt}: {}", app.sim.system.time - t);
+    }
+
+    /// A wheel turn zooms about the point under the pointer, which stays
+    /// where it is on the screen, in a tilted and turned view as much as
+    /// in the plain one. The pan meant to hold it there had the opposite
+    /// sign, so the view zoomed about that point's mirror image through
+    /// the centre of the canvas: a body under the pointer slid away from it
+    /// at twice the rate it grew, and zooming in on Mars at the edge of the
+    /// view sent Mars off the canvas.
+    #[test]
+    fn scroll_zoom_keeps_the_point_under_the_pointer_where_it_is() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let mouse = rect.center() + Vec2::new(300.0, -150.0);
+        let frame = |app: &mut App, wheel: f32| {
+            let mut events = vec![egui::Event::PointerMoved(mouse)];
+            if wheel != 0.0 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, wheel),
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        for (yaw, pitch) in [(0.0, 0.0), (0.4, 0.6)] {
+            app.fit_view();
+            frame(&mut app, 0.0); // the canvas learns its size and the pointer's place
+            (app.view.yaw, app.view.pitch) = (yaw, pitch);
+            let under = app.view.unproject(mouse, rect);
+            let at_centre = app.view.unproject(rect.center(), rect);
+            let before = app.view.scale;
+            frame(&mut app, 600.0);
+            for _ in 0..30 {
+                frame(&mut app, 0.0); // a wheel turn is smoothed over the next frames
+            }
+            assert!(app.view.scale > 1.2 * before, "yaw {yaw}: {before} -> {}", app.view.scale);
+            let drift = app.view.project(under, rect).0.distance(mouse);
+            assert!(drift < 0.5, "yaw {yaw}, pitch {pitch}: the point under the pointer moved {drift} points");
+            // Zoomed about the pointer, not the centre: what was at the centre has moved off it.
+            let moved = app.view.project(at_centre, rect).0.distance(rect.center());
+            assert!(moved > 20.0, "yaw {yaw}, pitch {pitch}: the centre moved {moved} points");
+        }
     }
 }

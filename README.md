@@ -468,7 +468,8 @@ save my_system.toml
   of energy / momentum / angular momentum, a warning when the speed asks
   for more steps than a frame's 30 ms can take, an energy-error sparkline
   and the event log (collisions, launches).
-* **Canvas:** drag to pan, scroll to zoom, right-drag to tilt into 3-D,
+* **Canvas:** drag to pan, scroll to zoom about the pointer (the point
+  under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
   drawn), space to run/pause, F to fit, Delete to remove, F11 for full
   screen; in aim mode,
@@ -536,7 +537,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 167 unit tests and a doctest, among them:
+`cargo test --workspace` runs 168 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -735,4 +736,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   zoomed in on until its centre lies off the canvas is drawn while its
   disc still covers any of it, where it vanished as off-screen, a click
   anywhere on that disc selecting it rather than only one within 14
-  points of its centre.
+  points of its centre, and a wheel turn zooms about the point under the
+  pointer, which stays where it is, in a tilted view too, where the pan
+  meant to hold it there had the opposite sign, so the view zoomed about
+  that point's mirror image through the centre of the canvas and a body
+  under the pointer slid off the screen as it grew.
