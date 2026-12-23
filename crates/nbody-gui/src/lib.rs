@@ -1333,9 +1333,17 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("orbit around");
-            let mut target = self.orbit_target;
+            // A body cannot orbit itself. With the target pointing at the
+            // body shown (the Sun, the default target, selected) the combo
+            // read the body's own name over a Circularise button that did
+            // nothing; it reads "(none)" with no button instead, and the
+            // target is kept for the next body selected.
+            let shown = self.orbit_target.filter(|t| *t != id);
+            let mut target = shown;
             self.body_combo(ui, "orbit_target", &mut target, Some(id), true);
-            self.orbit_target = target;
+            if target != shown {
+                self.orbit_target = target;
+            }
             if let Some(t) = target {
                 if ui.button("Circularise").on_hover_text("set the velocity for a circular orbit at the current distance").clicked()
                     && self.sim.system.set_circular_orbit(id, t, Vec3::Z).is_ok()
@@ -3581,6 +3589,38 @@ mod tests {
         assert!(app.lagging);
         assert_eq!(app.steps_last_frame, 1);
         assert!(((app.sim.system.time - t) / dt - 1.0).abs() < 1e-9, "one step of {dt}: {}", app.sim.system.time - t);
+    }
+
+    /// A body cannot orbit itself. With the Sun selected, the editor's
+    /// "orbit around" combo read "Sun" (the default target, the most massive
+    /// body) over a Circularise button that did nothing: it reads "(none)"
+    /// with no button now, and the target is kept for the next body, so
+    /// Earth selected afterwards still reads "orbit around Sun".
+    #[test]
+    fn a_body_is_not_offered_as_its_own_orbit_target() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").map(|b| b.id()).expect("Sun");
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        assert_eq!(app.orbit_target, Some(sun));
+        let ctx = egui::Context::default();
+        let shown = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames"))
+        };
+        app.selected = Some(sun);
+        let t = shown(&mut app);
+        assert!(t.iter().any(|s| s == "(none)") && !t.iter().any(|s| s == "Circularise"), "{t:?}");
+        assert_eq!(app.orbit_target, Some(sun), "kept for the next body");
+        app.selected = Some(earth);
+        let t = shown(&mut app);
+        assert!(t.iter().any(|s| s == "Sun") && t.iter().any(|s| s == "Circularise"), "{t:?}");
+        assert!(t.iter().any(|s| s.starts_with("relative to Sun:")), "{t:?}");
+        assert!(!t.iter().any(|s| s == "(none)"), "{t:?}");
     }
 
     /// The bottom panel's warning that the clock falls behind describes the

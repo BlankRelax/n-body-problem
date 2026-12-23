@@ -537,7 +537,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 170 unit tests and a doctest, among them:
+`cargo test --workspace` runs 171 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -745,6 +745,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   pointer, which stays where it is, in a tilted view too, where the pan
   meant to hold it there had the opposite sign, so the view zoomed about
   that point's mirror image through the centre of the canvas and a body
-  under the pointer slid off the screen as it grew, and the warning that
+  under the pointer slid off the screen as it grew, the warning that
   the clock falls behind goes when the run pauses or another scenario
-  loads, where it stayed on over a clock that stood still.
+  loads, where it stayed on over a clock that stood still, and a body is
+  not offered as its own orbit target: with the Sun selected, its editor
+  read "orbit around Sun" over a Circularise button that did nothing,
+  where it reads "(none)" now and keeps the target for the next body.
