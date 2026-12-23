@@ -497,6 +497,7 @@ impl App {
                 // The new scenario's steps may cost far more than the old
                 // one's: the first frame reads its clock every step.
                 self.steps_last_frame = 0;
+                self.lagging = false;
                 self.last_diag = None;
                 let hints = scenario.view.clone();
                 self.scenario = scenario;
@@ -650,6 +651,11 @@ impl App {
         if on && !self.running {
             // Time the clock moved while paused (the Step button) is not owed back.
             self.sim_target = self.sim.system.time;
+        }
+        if !on {
+            // The warning that the clock falls behind describes the frames
+            // of a run; a paused clock is not falling behind anything.
+            self.lagging = false;
         }
         self.running = on;
     }
@@ -3575,6 +3581,40 @@ mod tests {
         assert!(app.lagging);
         assert_eq!(app.steps_last_frame, 1);
         assert!(((app.sim.system.time - t) / dt - 1.0).abs() < 1e-9, "one step of {dt}: {}", app.sim.system.time - t);
+    }
+
+    /// The bottom panel's warning that the clock falls behind describes the
+    /// frames of a run. It stayed on after the run was paused, and after
+    /// another scenario was loaded, over a clock that stood still; pausing
+    /// and loading clear it, and running again brings it back while the
+    /// frames still cannot keep up.
+    #[test]
+    fn the_lag_warning_goes_when_the_run_pauses_or_a_scenario_loads() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        // A bottom panel is one widget tall until it has measured its
+        // content once; the second frame shows it all.
+        let warns = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames")).iter().any(|t| t.contains("the clock falls behind"))
+        };
+        assert!(!warns(&mut app));
+        app.max_steps_per_frame = 1;
+        app.set_running(true);
+        app.advance_frame(1.0 / 60.0);
+        assert!(app.lagging && warns(&mut app));
+        app.set_running(false);
+        assert!(!app.lagging && !warns(&mut app));
+        app.set_running(true);
+        app.advance_frame(1.0 / 60.0);
+        assert!(app.lagging && warns(&mut app));
+        app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth and Moon".into());
+        assert!(!app.running && !app.lagging && !warns(&mut app));
     }
 
     /// A wheel turn zooms about the point under the pointer, which stays

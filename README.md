@@ -465,9 +465,9 @@ save my_system.toml
   any displaced bodies update as it flies. The outcome sweep runs a grid
   of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
-  of energy / momentum / angular momentum, a warning when the speed asks
-  for more steps than a frame's 30 ms can take, an energy-error sparkline
-  and the event log (collisions, launches).
+  of energy / momentum / angular momentum, a warning, while the run is
+  on, when the speed asks for more steps than a frame's 30 ms can take,
+  an energy-error sparkline and the event log (collisions, launches).
 * **Canvas:** drag to pan, scroll to zoom about the pointer (the point
   under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
@@ -537,7 +537,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 169 unit tests and a doctest, among them:
+`cargo test --workspace` runs 170 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -745,4 +745,6 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   pointer, which stays where it is, in a tilted view too, where the pan
   meant to hold it there had the opposite sign, so the view zoomed about
   that point's mirror image through the centre of the canvas and a body
-  under the pointer slid off the screen as it grew.
+  under the pointer slid off the screen as it grew, and the warning that
+  the clock falls behind goes when the run pauses or another scenario
+  loads, where it stayed on over a clock that stood still.
