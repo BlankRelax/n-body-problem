@@ -497,6 +497,7 @@ impl App {
                 // The new scenario's steps may cost far more than the old
                 // one's: the first frame reads its clock every step.
                 self.steps_last_frame = 0;
+                self.lagging = false;
                 self.last_diag = None;
                 let hints = scenario.view.clone();
                 self.scenario = scenario;
@@ -650,6 +651,11 @@ impl App {
         if on && !self.running {
             // Time the clock moved while paused (the Step button) is not owed back.
             self.sim_target = self.sim.system.time;
+        }
+        if !on {
+            // The warning that the clock falls behind describes the frames
+            // of a run; a paused clock is not falling behind anything.
+            self.lagging = false;
         }
         self.running = on;
     }
@@ -1327,9 +1333,17 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("orbit around");
-            let mut target = self.orbit_target;
+            // A body cannot orbit itself. With the target pointing at the
+            // body shown (the Sun, the default target, selected) the combo
+            // read the body's own name over a Circularise button that did
+            // nothing; it reads "(none)" with no button instead, and the
+            // target is kept for the next body selected.
+            let shown = self.orbit_target.filter(|t| *t != id);
+            let mut target = shown;
             self.body_combo(ui, "orbit_target", &mut target, Some(id), true);
-            self.orbit_target = target;
+            if target != shown {
+                self.orbit_target = target;
+            }
             if let Some(t) = target {
                 if ui.button("Circularise").on_hover_text("set the velocity for a circular orbit at the current distance").clicked()
                     && self.sim.system.set_circular_orbit(id, t, Vec3::Z).is_ok()
@@ -2060,13 +2074,17 @@ impl App {
             let factor = zoom as f64 * (scroll as f64 * 0.002).exp();
             if factor != 1.0 {
                 if let Some(mouse) = response.hover_pos() {
-                    // Zoom about the cursor: keep the world point under the mouse fixed.
+                    // Zoom about the cursor: keep the world point under the
+                    // mouse fixed. Rescaled about the centre of the canvas,
+                    // that point lands at `after`; the picture is then moved
+                    // by `before - after` (a pan moves it by its argument,
+                    // as a drag does) to bring the point back under the mouse.
                     let before = Vec2::new(mouse.x - rect.center().x, mouse.y - rect.center().y);
                     let scale = (self.view.scale * factor).clamp(SCALE_MIN, SCALE_MAX);
                     let factor = scale / self.view.scale;
                     self.view.scale = scale;
                     let after = before * factor as f32;
-                    self.view.pan(after - before);
+                    self.view.pan(before - after);
                     self.view_touched = true;
                 }
             }
@@ -3571,5 +3589,118 @@ mod tests {
         assert!(app.lagging);
         assert_eq!(app.steps_last_frame, 1);
         assert!(((app.sim.system.time - t) / dt - 1.0).abs() < 1e-9, "one step of {dt}: {}", app.sim.system.time - t);
+    }
+
+    /// A body cannot orbit itself. With the Sun selected, the editor's
+    /// "orbit around" combo read "Sun" (the default target, the most massive
+    /// body) over a Circularise button that did nothing: it reads "(none)"
+    /// with no button now, and the target is kept for the next body, so
+    /// Earth selected afterwards still reads "orbit around Sun".
+    #[test]
+    fn a_body_is_not_offered_as_its_own_orbit_target() {
+        let mut app = App::new();
+        let sun = app.sim.system.find("Sun").map(|b| b.id()).expect("Sun");
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        assert_eq!(app.orbit_target, Some(sun));
+        let ctx = egui::Context::default();
+        let shown = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames"))
+        };
+        app.selected = Some(sun);
+        let t = shown(&mut app);
+        assert!(t.iter().any(|s| s == "(none)") && !t.iter().any(|s| s == "Circularise"), "{t:?}");
+        assert_eq!(app.orbit_target, Some(sun), "kept for the next body");
+        app.selected = Some(earth);
+        let t = shown(&mut app);
+        assert!(t.iter().any(|s| s == "Sun") && t.iter().any(|s| s == "Circularise"), "{t:?}");
+        assert!(t.iter().any(|s| s.starts_with("relative to Sun:")), "{t:?}");
+        assert!(!t.iter().any(|s| s == "(none)"), "{t:?}");
+    }
+
+    /// The bottom panel's warning that the clock falls behind describes the
+    /// frames of a run. It stayed on after the run was paused, and after
+    /// another scenario was loaded, over a clock that stood still; pausing
+    /// and loading clear it, and running again brings it back while the
+    /// frames still cannot keep up.
+    #[test]
+    fn the_lag_warning_goes_when_the_run_pauses_or_a_scenario_loads() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        // A bottom panel is one widget tall until it has measured its
+        // content once; the second frame shows it all.
+        let warns = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames")).iter().any(|t| t.contains("the clock falls behind"))
+        };
+        assert!(!warns(&mut app));
+        app.max_steps_per_frame = 1;
+        app.set_running(true);
+        app.advance_frame(1.0 / 60.0);
+        assert!(app.lagging && warns(&mut app));
+        app.set_running(false);
+        assert!(!app.lagging && !warns(&mut app));
+        app.set_running(true);
+        app.advance_frame(1.0 / 60.0);
+        assert!(app.lagging && warns(&mut app));
+        app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth and Moon".into());
+        assert!(!app.running && !app.lagging && !warns(&mut app));
+    }
+
+    /// A wheel turn zooms about the point under the pointer, which stays
+    /// where it is on the screen, in a tilted and turned view as much as
+    /// in the plain one. The pan meant to hold it there had the opposite
+    /// sign, so the view zoomed about that point's mirror image through
+    /// the centre of the canvas: a body under the pointer slid away from it
+    /// at twice the rate it grew, and zooming in on Mars at the edge of the
+    /// view sent Mars off the canvas.
+    #[test]
+    fn scroll_zoom_keeps_the_point_under_the_pointer_where_it_is() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let mouse = rect.center() + Vec2::new(300.0, -150.0);
+        let frame = |app: &mut App, wheel: f32| {
+            let mut events = vec![egui::Event::PointerMoved(mouse)];
+            if wheel != 0.0 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, wheel),
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        for (yaw, pitch) in [(0.0, 0.0), (0.4, 0.6)] {
+            app.fit_view();
+            frame(&mut app, 0.0); // the canvas learns its size and the pointer's place
+            (app.view.yaw, app.view.pitch) = (yaw, pitch);
+            let under = app.view.unproject(mouse, rect);
+            let at_centre = app.view.unproject(rect.center(), rect);
+            let before = app.view.scale;
+            frame(&mut app, 600.0);
+            for _ in 0..30 {
+                frame(&mut app, 0.0); // a wheel turn is smoothed over the next frames
+            }
+            assert!(app.view.scale > 1.2 * before, "yaw {yaw}: {before} -> {}", app.view.scale);
+            let drift = app.view.project(under, rect).0.distance(mouse);
+            assert!(drift < 0.5, "yaw {yaw}, pitch {pitch}: the point under the pointer moved {drift} points");
+            // Zoomed about the pointer, not the centre: what was at the centre has moved off it.
+            let moved = app.view.project(at_centre, rect).0.distance(rect.center());
+            assert!(moved > 20.0, "yaw {yaw}, pitch {pitch}: the centre moved {moved} points");
+        }
     }
 }

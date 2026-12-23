@@ -465,10 +465,11 @@ save my_system.toml
   any displaced bodies update as it flies. The outcome sweep runs a grid
   of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
-  of energy / momentum / angular momentum, a warning when the speed asks
-  for more steps than a frame's 30 ms can take, an energy-error sparkline
-  and the event log (collisions, launches).
-* **Canvas:** drag to pan, scroll to zoom, right-drag to tilt into 3-D,
+  of energy / momentum / angular momentum, a warning, while the run is
+  on, when the speed asks for more steps than a frame's 30 ms can take,
+  an energy-error sparkline and the event log (collisions, launches).
+* **Canvas:** drag to pan, scroll to zoom about the pointer (the point
+  under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
   drawn), space to run/pause, F to fit, Delete to remove, F11 for full
   screen; in aim mode,
@@ -536,7 +537,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 167 unit tests and a doctest, among them:
+`cargo test --workspace` runs 171 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -597,7 +598,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
   orbit) is refused by name when it is parsed, and every file in
   `scenarios/` loads and builds under that rule and agrees, key for key,
-  with the preset it was written from.
+  with the preset it was written from. A body or projectile given a
+  `mass`, a `radius` and a `core` but no `material` is fitted as that
+  core under a mantle of rock, the default material, as the same table
+  with `material = "rock"` is (and as the shell's `add ... core=iron`
+  is), where the core was dropped without a word and a uniform ball of
+  the mass and radius made instead.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -735,4 +741,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   zoomed in on until its centre lies off the canvas is drawn while its
   disc still covers any of it, where it vanished as off-screen, a click
   anywhere on that disc selecting it rather than only one within 14
-  points of its centre.
+  points of its centre, and a wheel turn zooms about the point under the
+  pointer, which stays where it is, in a tilted view too, where the pan
+  meant to hold it there had the opposite sign, so the view zoomed about
+  that point's mirror image through the centre of the canvas and a body
+  under the pointer slid off the screen as it grew, the warning that
+  the clock falls behind goes when the run pauses or another scenario
+  loads, where it stayed on over a clock that stood still, and a body is
+  not offered as its own orbit target: with the Sun selected, its editor
+  read "orbit around Sun" over a Circularise button that did nothing,
+  where it reads "(none)" now and keeps the target for the next body.
