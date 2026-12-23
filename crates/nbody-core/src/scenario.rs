@@ -306,8 +306,8 @@ impl Built {
 /// together make a uniform sphere of exactly that mass and radius, in a
 /// custom material at the implied density that keeps the base material's
 /// name, restitution and colour; with a `core` as well, a two-layer fit of
-/// the core and the `material` as mantle. `label` names the body in the
-/// error. The shell's `add`, `set` and `projectile` and the GUI's "Add
+/// the core and the `material` (rock by default, as elsewhere) as mantle.
+/// `label` names the body in the error. The shell's `add`, `set` and `projectile` and the GUI's "Add
 /// body" build through here, so a body made at the prompt or in the panel
 /// is the body the same table would make.
 pub fn build_structure(
@@ -326,11 +326,11 @@ pub fn build_structure(
         (Some(m), None) => SphericalStructure::uniform_with_mass(material.unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string())),
         (None, Some(r)) => SphericalStructure::uniform_with_radius(material.unwrap_or(Material::Rock), r).map_err(|e| err(e.to_string())),
         (Some(m), Some(r)) => {
-            if let (Some(core), Some(mantle)) = (core, material.clone()) {
-                return structure::fit_two_layer(core, mantle, m, r).map_err(|e| err(e.to_string()));
+            let base = material.unwrap_or(Material::Rock);
+            if let Some(core) = core {
+                return structure::fit_two_layer(core, base, m, r).map_err(|e| err(e.to_string()));
             }
             let density = m / structure::sphere_volume(r);
-            let base = material.unwrap_or(Material::Rock);
             let mut custom = Material::custom(base.name(), density, base.restitution());
             if let Material::Custom { colour, .. } = &mut custom {
                 *colour = base.colour();
@@ -826,6 +826,34 @@ mass = 1
         let text = "[simulation.adaptive]\neta = 0.01\ndt_min = 1.0\ndt_max = 0.1\n";
         let e = Scenario::from_toml(text).unwrap().build().unwrap_err();
         assert!(e.to_string().contains("dt_min"), "{e}");
+    }
+
+    /// A body or projectile table that gives a `mass`, a `radius` and a
+    /// `core` but no `material` is fitted as that core under a mantle of the
+    /// default material, rock, exactly as the same table with `material =
+    /// "rock"` is. The core used to be dropped without a word and a uniform
+    /// ball of the mass and radius made instead, in the shell's `add` too,
+    /// which builds through the same function.
+    #[test]
+    fn a_core_without_a_mantle_material_is_fitted_under_rock() {
+        let built = |material: &str| {
+            let text = format!(
+                "[[bodies]]\nname = \"Earth\"\nmass = {M_EARTH:e}\nradius = {R_EARTH:e}\ncore = \"iron\"\n{material}\n\
+                 [projectile]\nmass = {M_EARTH:e}\nradius = {R_EARTH:e}\ncore = \"iron\"\n{material}\nv_infinity = 1\n"
+            );
+            Scenario::from_toml(&text).unwrap().build().unwrap()
+        };
+        let (bare, rock) = (built(""), built("material = \"rock\""));
+        let body = &bare.system.bodies()[0];
+        let layers = body.structure().layers();
+        assert_eq!(layers.len(), 2, "{layers:?}");
+        assert_eq!((&layers[0].material, &layers[1].material), (&Material::Iron, &Material::Rock));
+        assert_eq!(layers, rock.system.bodies()[0].structure().layers());
+        assert_relative_eq!(body.mass(), M_EARTH, max_relative = 1e-10);
+        assert_relative_eq!(body.radius(), R_EARTH, max_relative = 1e-12);
+        let (p, q) = (bare.projectile.unwrap().structure, rock.projectile.unwrap().structure);
+        assert_eq!(p.layers().len(), 2);
+        assert_eq!(p.layers(), q.layers());
     }
 
     /// A custom material is deserialised as written, so the file can carry a

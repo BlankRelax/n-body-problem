@@ -537,7 +537,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 168 unit tests and a doctest, among them:
+`cargo test --workspace` runs 169 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -598,7 +598,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
   orbit) is refused by name when it is parsed, and every file in
   `scenarios/` loads and builds under that rule and agrees, key for key,
-  with the preset it was written from.
+  with the preset it was written from. A body or projectile given a
+  `mass`, a `radius` and a `core` but no `material` is fitted as that
+  core under a mantle of rock, the default material, as the same table
+  with `material = "rock"` is (and as the shell's `add ... core=iron`
+  is), where the core was dropped without a word and a uniform ball of
+  the mass and radius made instead.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
