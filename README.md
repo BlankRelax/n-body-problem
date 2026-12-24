@@ -424,7 +424,10 @@ save my_system.toml
   holds up to 2500 points; from sixty bodies upward they share a budget of
   150,000, never falling below 64 each, so a 200-body cluster's trails cover
   the same span with 750 points each; on screen, points closer than half a
-  point to the last one drawn are left out); the Lagrange-point overlay and
+  point to the last one are left out, and of the rest only those that shape
+  the line to within a third of a point are kept, so a smooth arc is drawn
+  as a chord every few points rather than a segment per sample); the
+  Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
   full screen (also F11; Esc leaves). Under the bar, "About this scenario"
   gives the loaded scenario's description, the text `nbody info` prints;
@@ -705,9 +708,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   out stops stepping there, says so and does not chase the lost time
   afterwards, the co-rotating view's
   turn is that of the positions the canvas draws, the 200-body Plummer
-  cluster keeps 750 trail points per body and hands the painter no more
-  than it stores, a name typed for a body is kept when the selection moves
-  on, choosing the pair's secondary as Lagrange primary swaps the two, the
+  cluster keeps 750 trail points per body and hands the painter under a
+  twentieth of them, every sample within a third of a point of the line
+  drawn (checked on most of a circular orbit, a straight run, a corner, a
+  Lissajous figure, a random walk and a path out and back along one line,
+  whose far end is kept), a name typed for a body is kept when the
+  selection moves on, choosing the pair's secondary as Lagrange primary
+  swaps the two, the
   Step button logs the merger it steps into and records the energy error,
   mass units read as names, the Barycentre button carries the trails, the
   view's centre and the launch point along with the bodies, a frame that
