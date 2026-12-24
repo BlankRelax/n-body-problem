@@ -424,7 +424,10 @@ save my_system.toml
   holds up to 2500 points; from sixty bodies upward they share a budget of
   150,000, never falling below 64 each, so a 200-body cluster's trails cover
   the same span with 750 points each; on screen, points closer than half a
-  point to the last one drawn are left out); the Lagrange-point overlay and
+  point to the last one are left out, and of the rest only those that shape
+  the line to within a third of a point are kept, so a smooth arc is drawn
+  as a chord every few points rather than a segment per sample); the
+  Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
   full screen (also F11; Esc leaves). Under the bar, "About this scenario"
   gives the loaded scenario's description, the text `nbody info` prints;
@@ -537,14 +540,17 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 171 unit tests and a doctest, among them:
+`cargo test --workspace` runs 174 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
   θ = 0.5 on a 2000-body cloud; coincident bodies terminate; a node the body
   itself lies in is never accepted, so two bodies in opposite corners of the
   root cube get direct summation exactly even at θ = 0.7; the multi-threaded
-  traversal of a 1000-body cloud equals the single-threaded one bit for bit.
+  traversal of a 1000-body cloud equals the single-threaded one bit for bit;
+  a tree over bodies of no mass builds (an internal node of them alone had
+  no first body to sit at, and indexing it panicked) and pulls on nothing,
+  the massless bodies feeling the massive ones as direct summation has it.
 * **Integrator orders** measured on an eccentric Kepler orbit (≥ 2 for
   leapfrog, ≥ 4 for the others); symplectic schemes keep bounded energy error
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.
@@ -705,9 +711,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   out stops stepping there, says so and does not chase the lost time
   afterwards, the co-rotating view's
   turn is that of the positions the canvas draws, the 200-body Plummer
-  cluster keeps 750 trail points per body and hands the painter no more
-  than it stores, a name typed for a body is kept when the selection moves
-  on, choosing the pair's secondary as Lagrange primary swaps the two, the
+  cluster keeps 750 trail points per body and hands the painter under a
+  twentieth of them, every sample within a third of a point of the line
+  drawn (checked on most of a circular orbit, a straight run, a corner, a
+  Lissajous figure, a random walk and a path out and back along one line,
+  whose far end is kept), a name typed for a body is kept when the
+  selection moves on, choosing the pair's secondary as Lagrange primary
+  swaps the two, the
   Step button logs the merger it steps into and records the energy error,
   mass units read as names, the Barycentre button carries the trails, the
   view's centre and the launch point along with the bodies, a frame that
@@ -750,4 +760,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   loads, where it stayed on over a clock that stood still, and a body is
   not offered as its own orbit target: with the Sun selected, its editor
   read "orbit around Sun" over a Circularise button that did nothing,
-  where it reads "(none)" now and keeps the target for the next body.
+  where it reads "(none)" now and keeps the target for the next body, and
+  the editor's structure section, opened to add a shell, stays open when
+  the shell is added, where a header keyed by its label, which counts the
+  layers, shut itself after every Add and Remove.

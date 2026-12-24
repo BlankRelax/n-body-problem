@@ -5,7 +5,9 @@
 //! one evaluation to the next ([`Scratch`]) so that nothing is allocated
 //! once it has grown to size. Nodes are stored in that flat arena; the eight
 //! children of a node occupy consecutive slots so a node only stores the
-//! index of its first child. Bodies that fall into the same leaf past the
+//! index of its first child, with a bit for each child that holds a body,
+//! so that opening a node puts just those on the stack without reading the
+//! eight children themselves. Bodies that fall into the same leaf past the
 //! maximum depth (coincident or nearly so) are kept in an intrusive linked
 //! list and summed directly, so the tree never recurses infinitely.
 //!
@@ -41,11 +43,13 @@ struct Node {
     /// Head of the body list for a leaf.
     body: u32,
     count: u32,
+    /// Bit `o` is set when child `o` holds a body (internal nodes only).
+    occupied: u8,
 }
 
 impl Node {
     fn empty(centre: Vec3, half: f64) -> Node {
-        Node { centre, half, mass: 0.0, com: Vec3::ZERO, first_child: NONE, body: NONE, count: 0 }
+        Node { centre, half, mass: 0.0, com: Vec3::ZERO, first_child: NONE, body: NONE, count: 0, occupied: 0 }
     }
 
     #[inline]
@@ -150,9 +154,11 @@ impl Octree {
         for node in &mut self.nodes {
             if node.mass > 0.0 {
                 node.com /= node.mass;
-            } else if node.count > 0 {
-                // Massless bodies: place the node at the first body.
-                node.com = pos[node.body as usize];
+            } else {
+                // Only massless bodies, or none: the node adds nothing to
+                // any acceleration wherever it is put, and an internal node
+                // has no first body to put it at, so it sits at its centre.
+                node.com = node.centre;
             }
         }
     }
@@ -200,15 +206,19 @@ impl Octree {
             while cur != NONE {
                 let nxt = self.next[cur as usize];
                 let o = octant(centre, pos[cur as usize]);
+                self.nodes[n].occupied |= 1 << o;
                 self.insert(first + o, cur as usize, depth + 1, pos, mass);
                 cur = nxt;
             }
             let o = octant(centre, p);
+            self.nodes[n].occupied |= 1 << o;
             self.insert(first + o, b, depth + 1, pos, mass);
         } else {
             let centre = self.nodes[n].centre;
             let first = self.nodes[n].first_child as usize;
-            self.insert(first + octant(centre, p), b, depth + 1, pos, mass);
+            let o = octant(centre, p);
+            self.nodes[n].occupied |= 1 << o;
+            self.insert(first + o, b, depth + 1, pos, mass);
         }
     }
 
@@ -270,13 +280,15 @@ impl Walk<'_> {
                 let r2 = dist2 + eps2;
                 acc += d * (g * node.mass / (r2 * r2.sqrt()));
             } else {
-                // Empty children (about half of them, in a random cloud)
-                // are skipped here rather than pushed and popped.
-                for o in 0..8 {
-                    let child = node.first_child + o;
-                    if tree.nodes[child as usize].count > 0 {
-                        stack.push(child);
-                    }
+                // The children that hold a body (about half of them, in a
+                // random cloud), lowest first, read off the node's own
+                // bits: the eight children lie on eight further cache
+                // lines, and about half would be read only to be found
+                // empty.
+                let mut occupied = node.occupied;
+                while occupied != 0 {
+                    stack.push(node.first_child + occupied.trailing_zeros());
+                    occupied &= occupied - 1;
                 }
             }
         }
@@ -413,6 +425,34 @@ mod tests {
         scratch.traverse(&pos, &mass, 1.0, 0.02, 0.5, &mut serial);
         assert_eq!(pooled, serial);
         assert!(pooled.iter().all(|a| a.norm() > 0.0));
+    }
+
+    /// Bodies of no mass pull on nothing, and a tree over them must still
+    /// build. An internal node whose bodies are all massless has no first
+    /// body to put its centre of mass at (only a leaf has one), and
+    /// indexing that absent body panicked; such a node sits at its own
+    /// centre now, which nothing reads, since a node of no mass adds
+    /// nothing wherever it is placed. The massless bodies feel the massive
+    /// ones as direct summation has it, the massive ones feel nothing from
+    /// them, and a cloud of massless bodies alone feels nothing at all.
+    #[test]
+    fn massless_bodies_build_a_tree_and_pull_on_nothing() {
+        let (pos, mut mass) = cloud(60, 8);
+        for m in mass.iter_mut().take(50) {
+            *m = 0.0;
+        }
+        let (mut a_bh, mut a_d) = (Vec::new(), Vec::new());
+        accelerations(&pos, &mass, 1.0, 0.0, 0.0, &mut a_bh);
+        direct::accelerations(&pos, &mass, 1.0, 0.0, &mut a_d);
+        for (x, y) in a_bh.iter().zip(&a_d) {
+            assert!((*x - *y).norm() <= 1e-9 * y.norm(), "{x:?} vs {y:?}");
+        }
+        assert!(a_bh[..50].iter().all(|a| a.norm() > 0.0) && a_bh[50..].iter().all(|a| a.norm() > 0.0));
+        accelerations(&pos, &mass, 1.0, 0.02, 0.5, &mut a_bh);
+        assert!(a_bh.iter().all(|a| a.is_finite()));
+        let none = vec![0.0; pos.len()];
+        accelerations(&pos, &none, 1.0, 0.0, 0.5, &mut a_bh);
+        assert!(a_bh.iter().all(|a| *a == Vec3::ZERO), "{a_bh:?}");
     }
 
     #[test]

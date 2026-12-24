@@ -86,6 +86,104 @@ const TRAIL_LEN_MIN: usize = 64;
 /// Consecutive trail points closer than this on screen (in points) are drawn
 /// as one: the segment they would add is shorter than the stroke is wide.
 const TRAIL_MIN_STEP: f32 = 0.5;
+/// How far, in points, a drawn trail may stray from the path through its
+/// projected samples: a sample is left out when the stroke from the last
+/// point kept to a later sample passes within this of it. The stroke is one
+/// point wide and feathered, so the difference cannot be seen, and a trail
+/// then costs what its shape needs rather than what it holds: a circular
+/// orbit of radius R points is drawn with chords of about sqrt(8 R TOL)
+/// points, twenty-seven for R = 300, where every sample half a point from
+/// the last was a segment of its own, four vertices each, for the
+/// tessellator.
+const TRAIL_TOLERANCE: f32 = 0.3;
+
+/// Thins a polyline as its points arrive, keeping every point it drops
+/// within [`TRAIL_TOLERANCE`] of the segments it keeps (the sleeve, or
+/// cone, method). From the last point kept, the anchor, each point dropped
+/// narrows the cone of directions in which the next kept segment may leave
+/// the anchor to those that pass within the tolerance of it; a point
+/// outside the cone, or nearer the anchor than one already dropped (which
+/// would then overhang the segment's end), ends the segment at the point
+/// before it, which becomes the anchor.
+struct TrailSimplifier {
+    kept: Vec<Pos2>,
+    /// The last point kept.
+    anchor: Pos2,
+    /// The last point seen: where the segment from the anchor would end.
+    end: Pos2,
+    /// Bounds of the cone, as vectors from the anchor (of any length: only
+    /// their directions count), once a point farther than the tolerance
+    /// from the anchor has been dropped.
+    cone: Option<(Vec2, Vec2)>,
+    /// Squared distance from the anchor of the farthest point dropped since it.
+    reach_sq: f32,
+}
+
+fn cross(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
+impl TrailSimplifier {
+    fn new() -> TrailSimplifier {
+        TrailSimplifier { kept: Vec::new(), anchor: Pos2::ZERO, end: Pos2::ZERO, cone: None, reach_sq: 0.0 }
+    }
+
+    /// The last point given, if any.
+    fn last(&self) -> Option<Pos2> {
+        (!self.kept.is_empty()).then_some(self.end)
+    }
+
+    fn push(&mut self, q: Pos2) {
+        if self.kept.is_empty() {
+            self.kept.push(q);
+            (self.anchor, self.end) = (q, q);
+            return;
+        }
+        // Taking `q` as the segment's end drops `end`: the segment must
+        // then pass within the tolerance of `end` too, and reach at least
+        // as far from the anchor as it does.
+        let dropped = self.end - self.anchor;
+        let dist_sq = dropped.length_sq();
+        let reach_sq = self.reach_sq.max(dist_sq);
+        let mut cone = self.cone;
+        if dist_sq > TRAIL_TOLERANCE * TRAIL_TOLERANCE {
+            // The directions within asin(TOL / dist) of the dropped point's:
+            // its vector turned either way by that angle, whose cosine and
+            // sine are sqrt(dist² − TOL²) / dist and TOL / dist. The turned
+            // vectors are left `dist` times too long, which changes no
+            // direction and spares a square root and the divisions.
+            let (c, s) = ((dist_sq - TRAIL_TOLERANCE * TRAIL_TOLERANCE).sqrt(), TRAIL_TOLERANCE);
+            let lo = Vec2::new(dropped.x * c + dropped.y * s, dropped.y * c - dropped.x * s);
+            let hi = Vec2::new(dropped.x * c - dropped.y * s, dropped.y * c + dropped.x * s);
+            cone = Some(match cone {
+                None => (lo, hi),
+                Some((lo0, hi0)) => (if cross(lo0, lo) >= 0.0 { lo } else { lo0 }, if cross(hi0, hi) >= 0.0 { hi0 } else { hi }),
+            });
+        }
+        let v = q - self.anchor;
+        let fits =
+            v.length_sq() >= reach_sq && cone.is_none_or(|(lo, hi)| cross(lo, hi) >= 0.0 && cross(lo, v) >= 0.0 && cross(v, hi) >= 0.0);
+        if fits {
+            self.cone = cone;
+            self.reach_sq = reach_sq;
+        } else {
+            self.kept.push(self.end);
+            self.anchor = self.end;
+            self.cone = None;
+            self.reach_sq = 0.0;
+        }
+        self.end = q;
+    }
+
+    /// The points kept, the last point given among them.
+    fn finish(mut self) -> Vec<Pos2> {
+        if !self.kept.is_empty() && self.end != self.anchor {
+            self.kept.push(self.end);
+        }
+        self.kept
+    }
+}
+
 /// Bounds on the zoom, in pixels per metre, far beyond any scenario's scale
 /// either way: the view can neither collapse to a point nor turn inside out,
 /// however hard the wheel is spun.
@@ -1290,7 +1388,12 @@ impl App {
             self.fmt_speed(body.escape_velocity(self.sim.system.g)),
             body.surface_gravity(self.sim.system.g)
         ));
-        ui.collapsing(format!("Internal structure ({} layer{})", s.layers().len(), if s.layers().len() == 1 { "" } else { "s" }), |ui| {
+        // The header is keyed by a name of its own, not by its label: the
+        // label counts the layers, and a header keyed by it closed whenever
+        // a shell was added or removed, as that made a header egui had not
+        // seen before.
+        let layers = format!("Internal structure ({} layer{})", s.layers().len(), if s.layers().len() == 1 { "" } else { "s" });
+        egui::CollapsingHeader::new(layers).id_salt("structure").show(ui, |ui| {
             let total = s.mass();
             let mut inner = 0.0;
             for l in s.layers() {
@@ -2179,11 +2282,14 @@ impl App {
                 // paused leaves no trail behind.
                 let Some(body) = self.sim.system.get(*id) else { continue };
                 let colour = body.colour();
-                // Points that land within half a point of the last one kept
-                // add nothing a one-point stroke could show, so they are
-                // left out: zoomed out, a trail costs what it covers on the
-                // screen, not how many samples it holds.
-                let mut pts: Vec<Pos2> = Vec::with_capacity(trail.len());
+                // Points that land within half a point of the last one add
+                // nothing a one-point stroke could show, so they are left
+                // out, and of the rest only those that shape the line to
+                // within a third of a point are kept: zoomed out, a trail
+                // costs what it covers on the screen, not how many samples
+                // it holds, and a smooth arc costs a chord every few points
+                // rather than a segment per sample.
+                let mut pts = TrailSimplifier::new();
                 let (mut lo, mut hi) = (Pos2::new(f32::INFINITY, f32::INFINITY), Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
                 for p in trail {
                     let q = self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0;
@@ -2194,6 +2300,7 @@ impl App {
                     }
                     pts.push(q);
                 }
+                let pts = pts.finish();
                 // A trail wholly off the screen, or smaller than a point, shows nothing.
                 let bounds = Rect::from_min_max(lo, hi);
                 if pts.len() < 2 || !bounds.intersects(rect) || bounds.size().max_elem() < 1.0 {
@@ -2911,6 +3018,87 @@ mod tests {
         });
         let drawn: usize = out.shapes.iter().map(|s| if let egui::Shape::Path(p) = &s.shape { p.points.len() } else { 0 }).sum();
         assert!(drawn > 0 && drawn <= stored, "{drawn} points drawn of {stored} stored");
+        // Fitted to the canvas, the cluster's arcs need a chord every few
+        // samples: the painter gets a small fraction of the points stored
+        // (some 1,200 of 150,000 here) rather than a segment per sample.
+        assert!(drawn * 20 < stored, "{drawn} points drawn of {stored} stored");
+    }
+
+    /// Every point a simplified trail drops lies within the tolerance of
+    /// the polyline kept: the least distance from each point to any kept
+    /// segment, by brute force, and the greatest of those.
+    fn deviation(points: &[Pos2], kept: &[Pos2]) -> f32 {
+        let to_segment = |p: Pos2, a: Pos2, b: Pos2| {
+            let (ab, ap) = (b - a, p - a);
+            let t = if ab.length_sq() > 0.0 { (ap.dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+            (p - (a + ab * t)).length()
+        };
+        points.iter().map(|p| kept.windows(2).map(|w| to_segment(*p, w[0], w[1])).fold(f32::INFINITY, f32::min)).fold(0.0, f32::max)
+    }
+
+    fn simplified(points: &[Pos2]) -> Vec<Pos2> {
+        let mut s = TrailSimplifier::new();
+        for p in points {
+            s.push(*p);
+        }
+        s.finish()
+    }
+
+    /// A trail is drawn through the few points that shape it, every sample
+    /// within the tolerance of what is drawn: most of a circular orbit of
+    /// 600 samples in some sixty chords, a straight run as one segment, a
+    /// corner as a corner, a Lissajous figure and a random walk to the
+    /// tolerance, and an excursion out and back along one line kept to its
+    /// far end, where the nearer return points could pass for lying on the
+    /// segment's line while overhanging its end. A zig-zag wider than the
+    /// tolerance keeps every point, and the first and last points are
+    /// always kept.
+    #[test]
+    fn trail_simplifier_keeps_the_shape_within_tolerance() {
+        let tol = TRAIL_TOLERANCE + 1e-3;
+        let circle: Vec<Pos2> = (0..600)
+            .map(|k| {
+                let a = k as f32 / 600.0 * std::f32::consts::TAU * 0.9;
+                Pos2::new(600.0 + 300.0 * a.cos(), 400.0 + 300.0 * a.sin())
+            })
+            .collect();
+        let kept = simplified(&circle);
+        assert!(kept.len() > 40 && kept.len() < 100, "{} of {} kept", kept.len(), circle.len());
+        assert!(deviation(&circle, &kept) <= tol, "{}", deviation(&circle, &kept));
+        assert_eq!((kept[0], *kept.last().unwrap()), (circle[0], *circle.last().unwrap()));
+        let line: Vec<Pos2> = (0..100).map(|k| Pos2::new(10.0 + 3.0 * k as f32, 20.0 + 1.5 * k as f32)).collect();
+        assert_eq!(simplified(&line), [line[0], line[99]]);
+        let mut corner = line.clone();
+        corner.extend((1..50).map(|k| Pos2::new(line[99].x - 2.0 * k as f32, line[99].y + 2.0 * k as f32)));
+        assert_eq!(simplified(&corner), [corner[0], line[99], *corner.last().unwrap()]);
+        let lissajous: Vec<Pos2> = (0..3000)
+            .map(|k| {
+                let t = k as f32 / 3000.0 * std::f32::consts::TAU;
+                Pos2::new(600.0 + 500.0 * (3.0 * t).sin(), 400.0 + 350.0 * (4.0 * t + 0.5).sin())
+            })
+            .collect();
+        let kept = simplified(&lissajous);
+        assert!(kept.len() < lissajous.len() / 5, "{} of {} kept", kept.len(), lissajous.len());
+        assert!(deviation(&lissajous, &kept) <= tol, "{}", deviation(&lissajous, &kept));
+        let mut seed = 7u64;
+        let mut walk = vec![Pos2::new(500.0, 500.0)];
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let a = (seed >> 11) as f32 / (1u64 << 53) as f32 * std::f32::consts::TAU;
+            let last = *walk.last().unwrap();
+            walk.push(last + Vec2::new(a.cos(), a.sin()) * 0.7);
+        }
+        let kept = simplified(&walk);
+        assert!(kept.len() < walk.len(), "{} of {} kept", kept.len(), walk.len());
+        assert!(deviation(&walk, &kept) <= tol, "{}", deviation(&walk, &kept));
+        // Out to x = 100 and back to x = 5 along the axis.
+        let excursion: Vec<Pos2> = (0..=100).chain((5..100).rev()).map(|x| Pos2::new(x as f32, 0.0)).collect();
+        let kept = simplified(&excursion);
+        assert_eq!(kept, [Pos2::new(0.0, 0.0), Pos2::new(100.0, 0.0), Pos2::new(5.0, 0.0)]);
+        let zigzag: Vec<Pos2> = (0..50).map(|k| Pos2::new(2.0 * k as f32, if k % 2 == 0 { 0.0 } else { 1.0 })).collect();
+        assert_eq!(simplified(&zigzag), zigzag);
+        assert_eq!(simplified(&[Pos2::new(1.0, 1.0)]), [Pos2::new(1.0, 1.0)]);
+        assert_eq!(simplified(&[]), []);
     }
 
     /// Trails hidden while the simulation runs and then shown again must not
@@ -3452,6 +3640,61 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// The rectangle of the first text drawn that reads `label`, to click on.
+    fn text_rect(out: &egui::FullOutput, label: &str) -> Option<Rect> {
+        fn walk(shape: &egui::Shape, label: &str) -> Option<Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, label)),
+                _ => None,
+            }
+        }
+        out.shapes.iter().find_map(|s| walk(&s.shape, label))
+    }
+
+    /// The body editor's "Internal structure" section, opened to add a
+    /// shell, stays open when the shell is added. Its label counts the
+    /// layers, and a header keyed by its label (egui's default) was a new,
+    /// closed one as soon as the count changed, so the section shut itself
+    /// after every Add and Remove.
+    #[test]
+    fn the_structure_section_stays_open_when_a_shell_is_added() {
+        let mut app = App::new();
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        app.selected = Some(earth);
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1000.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            })
+        };
+        let layer_rows = |out: &egui::FullOutput| texts(out).iter().filter(|t| t.starts_with("r ≤ ")).count();
+        frame(&mut app, vec![]);
+        let mut out = frame(&mut app, vec![]);
+        assert_eq!(layer_rows(&out), 0, "closed to begin with: {:?}", texts(&out));
+        let header = text_rect(&out, "Internal structure (2 layers)").expect("the header is shown");
+        let at = header.center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(&mut app, vec![button(false)]);
+        for _ in 0..10 {
+            out = frame(&mut app, vec![]); // the opening animation runs its course
+        }
+        assert_eq!(layer_rows(&out), 2, "opened by the click: {:?}", texts(&out));
+        // A shell of ice, as the section's Add button adds one.
+        let mut structure = app.sim.system.get(earth).unwrap().structure().clone();
+        structure.push_shell(1e5, Material::Ice).expect("a shell");
+        app.sim.system.get_mut(earth).unwrap().set_structure(structure);
+        for _ in 0..10 {
+            out = frame(&mut app, vec![]);
+        }
+        assert!(text_rect(&out, "Internal structure (3 layers)").is_some(), "{:?}", texts(&out));
+        assert_eq!(layer_rows(&out), 3, "still open with the shell added: {:?}", texts(&out));
     }
 
     /// Zoomed in on a body, its centre can be off the canvas while its disc
