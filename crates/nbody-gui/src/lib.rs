@@ -1388,7 +1388,12 @@ impl App {
             self.fmt_speed(body.escape_velocity(self.sim.system.g)),
             body.surface_gravity(self.sim.system.g)
         ));
-        ui.collapsing(format!("Internal structure ({} layer{})", s.layers().len(), if s.layers().len() == 1 { "" } else { "s" }), |ui| {
+        // The header is keyed by a name of its own, not by its label: the
+        // label counts the layers, and a header keyed by it closed whenever
+        // a shell was added or removed, as that made a header egui had not
+        // seen before.
+        let layers = format!("Internal structure ({} layer{})", s.layers().len(), if s.layers().len() == 1 { "" } else { "s" });
+        egui::CollapsingHeader::new(layers).id_salt("structure").show(ui, |ui| {
             let total = s.mass();
             let mut inner = 0.0;
             for l in s.layers() {
@@ -3635,6 +3640,61 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// The rectangle of the first text drawn that reads `label`, to click on.
+    fn text_rect(out: &egui::FullOutput, label: &str) -> Option<Rect> {
+        fn walk(shape: &egui::Shape, label: &str) -> Option<Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, label)),
+                _ => None,
+            }
+        }
+        out.shapes.iter().find_map(|s| walk(&s.shape, label))
+    }
+
+    /// The body editor's "Internal structure" section, opened to add a
+    /// shell, stays open when the shell is added. Its label counts the
+    /// layers, and a header keyed by its label (egui's default) was a new,
+    /// closed one as soon as the count changed, so the section shut itself
+    /// after every Add and Remove.
+    #[test]
+    fn the_structure_section_stays_open_when_a_shell_is_added() {
+        let mut app = App::new();
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        app.selected = Some(earth);
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1000.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            })
+        };
+        let layer_rows = |out: &egui::FullOutput| texts(out).iter().filter(|t| t.starts_with("r ≤ ")).count();
+        frame(&mut app, vec![]);
+        let mut out = frame(&mut app, vec![]);
+        assert_eq!(layer_rows(&out), 0, "closed to begin with: {:?}", texts(&out));
+        let header = text_rect(&out, "Internal structure (2 layers)").expect("the header is shown");
+        let at = header.center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(&mut app, vec![button(false)]);
+        for _ in 0..10 {
+            out = frame(&mut app, vec![]); // the opening animation runs its course
+        }
+        assert_eq!(layer_rows(&out), 2, "opened by the click: {:?}", texts(&out));
+        // A shell of ice, as the section's Add button adds one.
+        let mut structure = app.sim.system.get(earth).unwrap().structure().clone();
+        structure.push_shell(1e5, Material::Ice).expect("a shell");
+        app.sim.system.get_mut(earth).unwrap().set_structure(structure);
+        for _ in 0..10 {
+            out = frame(&mut app, vec![]);
+        }
+        assert!(text_rect(&out, "Internal structure (3 layers)").is_some(), "{:?}", texts(&out));
+        assert_eq!(layer_rows(&out), 3, "still open with the shell added: {:?}", texts(&out));
     }
 
     /// Zoomed in on a body, its centre can be off the canvas while its disc

@@ -757,4 +757,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   loads, where it stayed on over a clock that stood still, and a body is
   not offered as its own orbit target: with the Sun selected, its editor
   read "orbit around Sun" over a Circularise button that did nothing,
-  where it reads "(none)" now and keeps the target for the next body.
+  where it reads "(none)" now and keeps the target for the next body, and
+  the editor's structure section, opened to add a shell, stays open when
+  the shell is added, where a header keyed by its label, which counts the
+  layers, shut itself after every Add and Remove.
