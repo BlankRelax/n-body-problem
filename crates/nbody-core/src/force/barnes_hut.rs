@@ -150,9 +150,11 @@ impl Octree {
         for node in &mut self.nodes {
             if node.mass > 0.0 {
                 node.com /= node.mass;
-            } else if node.count > 0 {
-                // Massless bodies: place the node at the first body.
-                node.com = pos[node.body as usize];
+            } else {
+                // Only massless bodies, or none: the node adds nothing to
+                // any acceleration wherever it is put, and an internal node
+                // has no first body to put it at, so it sits at its centre.
+                node.com = node.centre;
             }
         }
     }
@@ -413,6 +415,34 @@ mod tests {
         scratch.traverse(&pos, &mass, 1.0, 0.02, 0.5, &mut serial);
         assert_eq!(pooled, serial);
         assert!(pooled.iter().all(|a| a.norm() > 0.0));
+    }
+
+    /// Bodies of no mass pull on nothing, and a tree over them must still
+    /// build. An internal node whose bodies are all massless has no first
+    /// body to put its centre of mass at (only a leaf has one), and
+    /// indexing that absent body panicked; such a node sits at its own
+    /// centre now, which nothing reads, since a node of no mass adds
+    /// nothing wherever it is placed. The massless bodies feel the massive
+    /// ones as direct summation has it, the massive ones feel nothing from
+    /// them, and a cloud of massless bodies alone feels nothing at all.
+    #[test]
+    fn massless_bodies_build_a_tree_and_pull_on_nothing() {
+        let (pos, mut mass) = cloud(60, 8);
+        for m in mass.iter_mut().take(50) {
+            *m = 0.0;
+        }
+        let (mut a_bh, mut a_d) = (Vec::new(), Vec::new());
+        accelerations(&pos, &mass, 1.0, 0.0, 0.0, &mut a_bh);
+        direct::accelerations(&pos, &mass, 1.0, 0.0, &mut a_d);
+        for (x, y) in a_bh.iter().zip(&a_d) {
+            assert!((*x - *y).norm() <= 1e-9 * y.norm(), "{x:?} vs {y:?}");
+        }
+        assert!(a_bh[..50].iter().all(|a| a.norm() > 0.0) && a_bh[50..].iter().all(|a| a.norm() > 0.0));
+        accelerations(&pos, &mass, 1.0, 0.02, 0.5, &mut a_bh);
+        assert!(a_bh.iter().all(|a| a.is_finite()));
+        let none = vec![0.0; pos.len()];
+        accelerations(&pos, &none, 1.0, 0.0, 0.5, &mut a_bh);
+        assert!(a_bh.iter().all(|a| *a == Vec3::ZERO), "{a_bh:?}");
     }
 
     #[test]

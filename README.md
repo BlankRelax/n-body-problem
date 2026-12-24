@@ -547,7 +547,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   θ = 0.5 on a 2000-body cloud; coincident bodies terminate; a node the body
   itself lies in is never accepted, so two bodies in opposite corners of the
   root cube get direct summation exactly even at θ = 0.7; the multi-threaded
-  traversal of a 1000-body cloud equals the single-threaded one bit for bit.
+  traversal of a 1000-body cloud equals the single-threaded one bit for bit;
+  a tree over bodies of no mass builds (an internal node of them alone had
+  no first body to sit at, and indexing it panicked) and pulls on nothing,
+  the massless bodies feeling the massive ones as direct summation has it.
 * **Integrator orders** measured on an eccentric Kepler orbit (≥ 2 for
   leapfrog, ≥ 4 for the others); symplectic schemes keep bounded energy error
   over 200 orbits while RK4 drifts; PEFRL beats Yoshida at equal step.
