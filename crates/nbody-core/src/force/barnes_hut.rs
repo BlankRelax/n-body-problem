@@ -5,7 +5,9 @@
 //! one evaluation to the next ([`Scratch`]) so that nothing is allocated
 //! once it has grown to size. Nodes are stored in that flat arena; the eight
 //! children of a node occupy consecutive slots so a node only stores the
-//! index of its first child. Bodies that fall into the same leaf past the
+//! index of its first child, with a bit for each child that holds a body,
+//! so that opening a node puts just those on the stack without reading the
+//! eight children themselves. Bodies that fall into the same leaf past the
 //! maximum depth (coincident or nearly so) are kept in an intrusive linked
 //! list and summed directly, so the tree never recurses infinitely.
 //!
@@ -41,11 +43,13 @@ struct Node {
     /// Head of the body list for a leaf.
     body: u32,
     count: u32,
+    /// Bit `o` is set when child `o` holds a body (internal nodes only).
+    occupied: u8,
 }
 
 impl Node {
     fn empty(centre: Vec3, half: f64) -> Node {
-        Node { centre, half, mass: 0.0, com: Vec3::ZERO, first_child: NONE, body: NONE, count: 0 }
+        Node { centre, half, mass: 0.0, com: Vec3::ZERO, first_child: NONE, body: NONE, count: 0, occupied: 0 }
     }
 
     #[inline]
@@ -202,15 +206,19 @@ impl Octree {
             while cur != NONE {
                 let nxt = self.next[cur as usize];
                 let o = octant(centre, pos[cur as usize]);
+                self.nodes[n].occupied |= 1 << o;
                 self.insert(first + o, cur as usize, depth + 1, pos, mass);
                 cur = nxt;
             }
             let o = octant(centre, p);
+            self.nodes[n].occupied |= 1 << o;
             self.insert(first + o, b, depth + 1, pos, mass);
         } else {
             let centre = self.nodes[n].centre;
             let first = self.nodes[n].first_child as usize;
-            self.insert(first + octant(centre, p), b, depth + 1, pos, mass);
+            let o = octant(centre, p);
+            self.nodes[n].occupied |= 1 << o;
+            self.insert(first + o, b, depth + 1, pos, mass);
         }
     }
 
@@ -272,13 +280,15 @@ impl Walk<'_> {
                 let r2 = dist2 + eps2;
                 acc += d * (g * node.mass / (r2 * r2.sqrt()));
             } else {
-                // Empty children (about half of them, in a random cloud)
-                // are skipped here rather than pushed and popped.
-                for o in 0..8 {
-                    let child = node.first_child + o;
-                    if tree.nodes[child as usize].count > 0 {
-                        stack.push(child);
-                    }
+                // The children that hold a body (about half of them, in a
+                // random cloud), lowest first, read off the node's own
+                // bits: the eight children lie on eight further cache
+                // lines, and about half would be read only to be found
+                // empty.
+                let mut occupied = node.occupied;
+                while occupied != 0 {
+                    stack.push(node.first_child + occupied.trailing_zeros());
+                    occupied &= occupied - 1;
                 }
             }
         }
