@@ -1647,14 +1647,17 @@ impl App {
         // Built as a scenario table (and the shell's `add`) builds it: a
         // mass alone gives a uniform sphere of the material; with a radius
         // too, a two-layer fit when a core is chosen, else a uniform body of
-        // exactly that mass and radius whose material keeps its colour.
+        // exactly that mass and radius whose material keeps its colour. The
+        // core goes with the radius, as its label says ("core (with
+        // radius)"): the fit needs both, and the table refuses a core it
+        // cannot fit.
         let radius = (self.new_radius > 0.0).then_some(self.new_radius * u.length);
         let structure = scenario::build_structure(
             &name,
             Some(self.new_mass * u.mass),
             radius,
             Some(self.new_material.clone()),
-            self.new_core.clone(),
+            radius.and(self.new_core.clone()),
             Vec::new(),
         )
         .map_err(|e| e.to_string())?;
@@ -3205,7 +3208,9 @@ mod tests {
     /// that mass and radius whose material keeps its name, restitution and
     /// colour (the panel's own copy of the rule made it a grey custom
     /// material, so an icy body was drawn grey); with a core, the two-layer
-    /// fit; with no radius, a uniform sphere of the material.
+    /// fit; with no radius, a uniform sphere of the material, the core box
+    /// ("core (with radius)") notwithstanding: a table refuses a core with
+    /// no radius to fit it to, so the panel leaves the core out.
     #[test]
     fn added_bodies_are_built_like_scenario_bodies() {
         let mut app = App::new();
@@ -3221,7 +3226,8 @@ mod tests {
             app.new_core = core.clone();
             let id = app.build_new_body().expect("added");
             let b = app.sim.system.get(id).expect("present");
-            let expected = table((radius > 0.0).then_some(radius), core);
+            let given = (radius > 0.0).then_some(radius);
+            let expected = table(given, given.and(core));
             assert_eq!(b.structure().layers(), expected.layers(), "radius {radius}");
             assert_eq!(b.colour(), Material::Ice.colour(), "radius {radius}: drawn in the material's colour");
             assert_eq!(b.structure().surface_material().name(), "ice");

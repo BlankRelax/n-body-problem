@@ -293,7 +293,11 @@ Every key is optional, and a key the code does not know is an error that
 names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
 ... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
 place; `dt` and `[simulation.adaptive]` are alternatives, and a file that
-gives both is refused rather than run with one of them. The unit names in
+gives both is refused rather than run with one of them, as is a body given
+both an `orbit` and a `position` or `velocity`, an orbit given both a
+`true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
+`radius`, `material` or `core` they already fix, or a `core` without both
+the `mass` and the `radius` the two-layer fit needs. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -540,7 +544,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 174 unit tests and a doctest, among them:
+`cargo test --workspace` runs 175 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -600,9 +604,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * A scenario file whose custom material has a coefficient of restitution
   outside [0, 1] is refused when it is built, naming the body and the
   property, and so is one that gives a `dt` beside `[simulation.adaptive]`,
-  which ran with the adaptive step and ignored the `dt`; a misspelt key in
-  any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
-  orbit) is refused by name when it is parsed, and every file in
+  which ran with the adaptive step and ignored the `dt`, or a body an
+  `orbit` beside a `position` or `velocity`, an orbit both anomalies,
+  `layers` beside a `mass`, `radius`, `material` or `core`, or a `core`
+  with only a `mass` or only a `radius`, each of which was built from one
+  of the two and ignored the other without a word (the GUI's "Add a body"
+  sends its core only with a radius, as its label says); a misspelt key
+  in any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in
+  an orbit) is refused by name when it is parsed, and every file in
   `scenarios/` loads and builds under that rule and agrees, key for key,
   with the preset it was written from. A body or projectile given a
   `mass`, a `radius` and a `core` but no `material` is fitted as that
