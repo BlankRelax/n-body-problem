@@ -437,7 +437,8 @@ save my_system.toml
   gives the loaded scenario's description, the text `nbody info` prints;
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
-  out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
+  out ("solar masses", "Earth masses"); a body selected on the canvas is
+  scrolled into view in it. Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not; one that another
   body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
@@ -544,7 +545,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 176 unit tests and a doctest, among them:
+`cargo test --workspace` runs 177 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -775,4 +776,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   where it reads "(none)" now and keeps the target for the next body, and
   the editor's structure section, opened to add a shell, stays open when
   the shell is added, where a header keyed by its label, which counts the
-  layers, shut itself after every Add and Remove.
+  layers, shut itself after every Add and Remove, and the body list
+  scrolls to a body selected on the canvas, once, when the selection
+  changes (a star picked from the galaxy's 243 was highlighted far below
+  the twenty rows in view), while a list the user scrolls away afterwards
+  stays where they put it and a row clicked in the list moves nothing.
