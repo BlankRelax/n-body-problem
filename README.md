@@ -544,7 +544,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 175 unit tests and a doctest, among them:
+`cargo test --workspace` runs 176 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -588,7 +588,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   it touched, equals the change of the system totals for a bounce and a
   merger among bystanders with softening on; two pairs resting against each
   other in bounce mode leave two log entries whose counts add up to every
-  event.
+  event. A body overlapping two others at once that its first bounce
+  pushes clear of the second is not bounced (or, in physical mode, merged)
+  with that second body across the gap in the same pass, as it was; the
+  pair is left to the step in which the two touch.
 * **Giant impact:** Theia's grazing hit just above the escape speed bounces,
   falls back and merges, leaving one Earth-mass body with an iron core under
   a rock mantle; the tracker follows the fall-back instead of calling the

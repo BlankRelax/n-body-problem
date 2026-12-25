@@ -280,6 +280,18 @@ entry carries the count of bounces, the time of the last one and the summed
 `ΔE` and `ΔL`, and `Simulation::collision_count` counts every event
 (`resting_contact_is_logged_as_one_entry`).
 
+The overlapping pairs of a step are resolved in one pass, in index order,
+and a body may be in two of them at once. Its first bounce moves it, by the
+overlap split by inverse mass, and can push it clear of the second body
+before that pair's turn; the pair is then passed over rather than resolved,
+since the contact quantities above would be backed out of a contact that
+has not happened and the impulse (or, in Physical mode, a merger of a pair
+below the escape speed) applied across a gap. If the two still close, the
+next step's overlap scan finds them when they touch
+(`a_pair_an_earlier_bounce_has_separated_is_not_resolved`). A merger ends
+the pass instead, as it renumbers the bodies: the overlaps are detected
+afresh and the pass repeated until none that approaches remains.
+
 ## 5. Keplerian machinery (`orbit.rs`)
 
 State ↔ element conversions use the standard perifocal frame with the
