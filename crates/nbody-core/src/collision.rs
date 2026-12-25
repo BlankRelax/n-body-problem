@@ -507,7 +507,10 @@ pub fn resolve(system: &mut NBodySystem, mode: CollisionMode) -> Vec<CollisionEv
 /// [`resolve`] for a caller that has already found the overlapping `pairs`
 /// (as [`detect_overlaps`] lists them, for the system as it stands), so the
 /// scan is not repeated. After a merge, or a pass that bounced something,
-/// the overlaps are detected afresh until no approaching pair remains.
+/// the overlaps are detected afresh until no approaching pair remains. A
+/// pair of the list that an earlier bounce of the same pass has pushed
+/// clear of each other is passed over: it is not in contact, and the next
+/// step's scan finds it again if it still closes.
 pub fn resolve_pairs(system: &mut NBodySystem, mode: CollisionMode, pairs: &[(usize, usize)]) -> Vec<CollisionEvent> {
     let mut events = Vec::new();
     if mode == CollisionMode::None {
@@ -523,6 +526,14 @@ pub fn resolve_pairs(system: &mut NBodySystem, mode: CollisionMode, pairs: &[(us
                 break; // indices invalidated by a merge; re-detect
             }
             let (a, b) = (&system.bodies()[i], &system.bodies()[j]);
+            // A body in two overlaps at once is moved by the first bounce,
+            // and may no longer touch the body of the second: resolving
+            // that pair would bounce (or, below the escape speed, merge)
+            // two bodies with a gap between them.
+            let sum = a.radius() + b.radius();
+            if a.position.distance_sq(b.position) >= sum * sum {
+                continue;
+            }
             let c = contact(a, b, system.g);
             let merge_it = match mode {
                 CollisionMode::Merge => true,
@@ -868,6 +879,64 @@ mod tests {
                 "{mode}: {:?} vs {dl:?}",
                 ev[0].angular_momentum_change
             );
+        }
+    }
+
+    /// A body overlapping two others at once is moved by its first bounce,
+    /// and may be pushed clear of the second before that pair's turn in the
+    /// same pass: A sits in B's way and brushes D, and B's bounce shoves A
+    /// a quarter of a radius off D, leaving a gap of 0.055 radii between
+    /// them. D, still closing, was then bounced through that gap, an
+    /// impulse with nothing in contact, and in Physical mode judged, at a
+    /// speed and angle backed out of a contact that had not happened, to
+    /// bounce or merge across it. The pair is passed over now: one event in
+    /// the pass, D untouched and three bodies left, and the simulation
+    /// finds the two when they do touch, about a tenth of a radius-crossing
+    /// time on.
+    #[test]
+    fn a_pair_an_earlier_bounce_has_separated_is_not_resolved() {
+        let r = Body::uniform("A", Material::Rubber, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap().radius();
+        let v = 1.0;
+        // D overlaps A by 0.035 radii but not B (|BD| = 2.08 radii), and
+        // A's recoil from B (a quarter of a radius along -x) takes it clear.
+        let system = |v_b: Vec3| {
+            let mut s = NBodySystem::new(1e-12);
+            s.add(Body::uniform("A", Material::Rubber, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+            s.add(Body::uniform("B", Material::Rubber, 1.0, Vec3::new(1.5 * r, 0.0, 0.0), v_b * v).unwrap());
+            s.add(Body::uniform("D", Material::Rubber, 1.0, Vec3::new(0.6 * r, 3.5f64.sqrt() * r, 0.0), Vec3::new(0.0, -v, 0.0)).unwrap());
+            s
+        };
+        let gap = |s: &NBodySystem, i: usize, j: usize| s.bodies()[i].position.distance(s.bodies()[j].position) - 2.0 * r;
+        // Bounce mode, B head on; Physical mode, B fast (G is negligible)
+        // and grazing (sin θ = 0.72 at contact), so it bounces too.
+        for (mode, v_b) in [(CollisionMode::Bounce, Vec3::new(-1.0, 0.0, 0.0)), (CollisionMode::Physical, Vec3::new(-0.3, 1.0, 0.0))] {
+            let mut s = system(v_b);
+            assert_eq!(detect_overlaps(s.bodies()), [(0, 1), (0, 2)], "{mode}");
+            let v_d = s.bodies()[2].velocity;
+            let ev = resolve(&mut s, mode);
+            assert_eq!(ev.len(), 1, "{mode}: {ev:?}");
+            assert_eq!((ev[0].a_name.as_str(), ev[0].b_name.as_str()), ("A", "B"), "{mode}");
+            assert!(matches!(ev[0].outcome, CollisionOutcome::Bounced { .. }), "{mode}: {:?}", ev[0]);
+            assert!(gap(&s, 0, 2) > 0.05 * r, "{mode}: A was pushed clear of D, gap {} radii", gap(&s, 0, 2) / r);
+            assert_eq!(s.bodies()[2].velocity, v_d, "{mode}: D was not bounced through the gap");
+            assert_eq!(s.len(), 3, "{mode}: D was not merged across the gap");
+            // D still closes on A: left to the simulation, the two are
+            // found in contact when they touch, 0.07 to 0.12 r/v later.
+            let a = &s.bodies()[0];
+            let d = &s.bodies()[2];
+            assert!((d.position - a.position).dot(d.velocity - a.velocity) < 0.0, "{mode}: D is closing on A");
+            let cfg = crate::simulation::SimulationConfig {
+                integrator: crate::integrator::IntegratorKind::Leapfrog,
+                timestep: crate::simulation::TimestepPolicy::fixed(1e-3 * r / v),
+                force: crate::force::ForceMethod::Direct,
+                collisions: mode,
+            };
+            let mut sim = crate::simulation::Simulation::new(s, cfg);
+            sim.advance(0.3 * r / v);
+            let first =
+                sim.collisions.iter().find(|e| e.a_name == "D" || e.b_name == "D").unwrap_or_else(|| panic!("{mode}: D hit nothing"));
+            assert_eq!((first.a_name.as_str(), first.b_name.as_str()), ("A", "D"), "{mode}: {first:?}");
+            assert!(first.time > 0.05 * r / v && first.time < 0.15 * r / v, "{mode}: at t = {} r/v", first.time * v / r);
         }
     }
 

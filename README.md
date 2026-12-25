@@ -293,7 +293,11 @@ Every key is optional, and a key the code does not know is an error that
 names it (`v_inf = 3` is refused with "unknown field `v_inf`, expected one of
 ... `v_infinity` ..."), so a misspelling cannot quietly leave the default in
 place; `dt` and `[simulation.adaptive]` are alternatives, and a file that
-gives both is refused rather than run with one of them. The unit names in
+gives both is refused rather than run with one of them, as is a body given
+both an `orbit` and a `position` or `velocity`, an orbit given both a
+`true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
+`radius`, `material` or `core` they already fix, or a `core` without both
+the `mass` and the `radius` the two-layer fit needs. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -433,7 +437,8 @@ save my_system.toml
   gives the loaded scenario's description, the text `nbody info` prints;
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
-  out ("solar masses", "Earth masses"). Select one to edit its name (a name typed
+  out ("solar masses", "Earth masses"); a body selected on the canvas is
+  scrolled into view in it. Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not; one that another
   body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
@@ -540,7 +545,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 174 unit tests and a doctest, among them:
+`cargo test --workspace` runs 177 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -584,7 +589,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   it touched, equals the change of the system totals for a bounce and a
   merger among bystanders with softening on; two pairs resting against each
   other in bounce mode leave two log entries whose counts add up to every
-  event.
+  event. A body overlapping two others at once that its first bounce
+  pushes clear of the second is not bounced (or, in physical mode, merged)
+  with that second body across the gap in the same pass, as it was; the
+  pair is left to the step in which the two touch.
 * **Giant impact:** Theia's grazing hit just above the escape speed bounces,
   falls back and merges, leaving one Earth-mass body with an iron core under
   a rock mantle; the tracker follows the fall-back instead of calling the
@@ -600,9 +608,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * A scenario file whose custom material has a coefficient of restitution
   outside [0, 1] is refused when it is built, naming the body and the
   property, and so is one that gives a `dt` beside `[simulation.adaptive]`,
-  which ran with the adaptive step and ignored the `dt`; a misspelt key in
-  any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in an
-  orbit) is refused by name when it is parsed, and every file in
+  which ran with the adaptive step and ignored the `dt`, or a body an
+  `orbit` beside a `position` or `velocity`, an orbit both anomalies,
+  `layers` beside a `mass`, `radius`, `material` or `core`, or a `core`
+  with only a `mass` or only a `radius`, each of which was built from one
+  of the two and ignored the other without a word (the GUI's "Add a body"
+  sends its core only with a radius, as its label says); a misspelt key
+  in any table (`v_inf`, `intergrator`, `[simulaton]`, `eccentricity` in
+  an orbit) is refused by name when it is parsed, and every file in
   `scenarios/` loads and builds under that rule and agrees, key for key,
   with the preset it was written from. A body or projectile given a
   `mass`, a `radius` and a `core` but no `material` is fitted as that
@@ -763,4 +776,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   where it reads "(none)" now and keeps the target for the next body, and
   the editor's structure section, opened to add a shell, stays open when
   the shell is added, where a header keyed by its label, which counts the
-  layers, shut itself after every Add and Remove.
+  layers, shut itself after every Add and Remove, and the body list
+  scrolls to a body selected on the canvas, once, when the selection
+  changes (a star picked from the galaxy's 243 was highlighted far below
+  the twenty rows in view), while a list the user scrolls away afterwards
+  stays where they put it and a row clicked in the list moves nothing.

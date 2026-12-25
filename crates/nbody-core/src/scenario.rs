@@ -42,9 +42,14 @@
 //! Angles are in degrees, densities of custom materials always in kg/m³,
 //! everything else in the declared units. Bodies may be positioned either
 //! explicitly (`position`, `velocity`) or by Keplerian elements relative to
-//! a previously listed body (`orbit`). Every key is optional, but a key the
-//! code does not know (`v_inf` for `v_infinity`, `[simulaton]`) is an error
-//! naming it, so a misspelling cannot quietly leave the default in place.
+//! a previously listed body (`orbit`), not both. Every key is optional, but
+//! a key the code does not know (`v_inf` for `v_infinity`, `[simulaton]`)
+//! is an error naming it, so a misspelling cannot quietly leave the default
+//! in place, and so is a table whose keys contradict each other (an `orbit`
+//! beside a `position`, a `true_anomaly` beside a `mean_anomaly`, `layers`
+//! beside the `mass` or `material` they fix, a `core` without both the
+//! `mass` and the `radius` that fit it), which would otherwise be built from
+//! some of its keys and ignore the rest.
 
 use crate::body::{Body, BodyKind};
 use crate::collision::CollisionMode;
@@ -301,15 +306,18 @@ impl Built {
 }
 
 /// Build a body's structure from what a scenario table or a shell command
-/// gives, all in SI. Explicit `layers` win. A `mass` alone or a `radius`
-/// alone makes a uniform sphere of the `material` (rock by default). Both
-/// together make a uniform sphere of exactly that mass and radius, in a
-/// custom material at the implied density that keeps the base material's
-/// name, restitution and colour; with a `core` as well, a two-layer fit of
-/// the core and the `material` (rock by default, as elsewhere) as mantle.
-/// `label` names the body in the error. The shell's `add`, `set` and `projectile` and the GUI's "Add
-/// body" build through here, so a body made at the prompt or in the panel
-/// is the body the same table would make.
+/// gives, all in SI. Explicit `layers` fix everything, and nothing may be
+/// given beside them. A `mass` alone or a `radius` alone makes a uniform
+/// sphere of the `material` (rock by default). Both together make a
+/// uniform sphere of exactly that mass and radius, in a custom material at
+/// the implied density that keeps the base material's name, restitution
+/// and colour; with a `core` as well, a two-layer fit of the core and the
+/// `material` (rock by default, as elsewhere) as mantle. A `core` with only
+/// one of the two is refused: the fit solves for the core that gives both,
+/// and a core that cannot be fitted would otherwise be dropped without a
+/// word. `label` names the body in the error. The shell's `add`, `set` and
+/// `projectile` and the GUI's "Add body" build through here, so a body made
+/// at the prompt or in the panel is the body the same table would make.
 pub fn build_structure(
     label: &str,
     mass: Option<f64>,
@@ -320,7 +328,18 @@ pub fn build_structure(
 ) -> Result<SphericalStructure, ScenarioError> {
     let err = |reason: String| ScenarioError::Body { name: label.to_string(), reason };
     if !layers.is_empty() {
+        let beside: Vec<&str> =
+            [mass.map(|_| "mass"), radius.map(|_| "radius"), material.as_ref().map(|_| "material"), core.as_ref().map(|_| "core")]
+                .into_iter()
+                .flatten()
+                .collect();
+        if !beside.is_empty() {
+            return Err(err(format!("layers fix the mass, radius and materials: give {} or layers, not both", beside.join(", "))));
+        }
         return SphericalStructure::from_layers(layers).map_err(|e| err(e.to_string()));
+    }
+    if let (Some(core), false) = (&core, mass.is_some() && radius.is_some()) {
+        return Err(err(format!("a core of {} needs both a mass and a radius to be fitted under the mantle", core.name())));
     }
     match (mass, radius) {
         (Some(m), None) => SphericalStructure::uniform_with_mass(material.unwrap_or(Material::Rock), m).map_err(|e| err(e.to_string())),
@@ -397,6 +416,17 @@ impl Scenario {
             let err = |reason: String| ScenarioError::Body { name: name.clone(), reason };
             if system.find(&name).is_some() {
                 return Err(err("duplicate name".into()));
+            }
+            if let Some(o) = &spec.orbit {
+                // Alternatives, like dt and [simulation.adaptive]: the orbit
+                // gave the state and a position or velocity typed beside it
+                // changed nothing, as quietly as a misspelt key once did.
+                if spec.position.is_some() || spec.velocity.is_some() {
+                    return Err(err("give orbit or position and velocity, not both: the orbit fixes them".into()));
+                }
+                if o.true_anomaly.is_some() && o.mean_anomaly.is_some() {
+                    return Err(err("orbit: give true_anomaly or mean_anomaly, not both".into()));
+                }
             }
             let structure = structure_of(&name, spec.mass, spec.radius, &spec.material, &spec.core, &spec.layers, &u)?;
             let (position, velocity) = if let Some(o) = &spec.orbit {
@@ -854,6 +884,72 @@ mass = 1
         let (p, q) = (bare.projectile.unwrap().structure, rock.projectile.unwrap().structure);
         assert_eq!(p.layers().len(), 2);
         assert_eq!(p.layers(), q.layers());
+    }
+
+    /// A table whose keys contradict each other is refused by name rather
+    /// than built from some of them: an `orbit` beside a `position` or
+    /// `velocity` (the orbit fixed the state and the typed position changed
+    /// nothing), a `true_anomaly` beside a `mean_anomaly` (the true one won),
+    /// `layers` beside a `mass`, `radius`, `material` or `core` (the layers
+    /// won), and a `core` with only a `mass` or only a `radius`, which the
+    /// fit cannot place and which was dropped, a uniform ball made instead,
+    /// in a body table, a `[projectile]` and the shell's `add` alike. The
+    /// same keys given consistently still build, a snapshot's `layers` with
+    /// its `kind`, `position` and `velocity` among them.
+    #[test]
+    fn contradictory_body_keys_are_refused() {
+        let refused = |table: &str, words: &[&str]| {
+            let e = Scenario::from_toml(table).unwrap_or_else(|e| panic!("{table}: {e}")).build().expect_err(table).to_string();
+            for w in words {
+                assert!(e.contains(w), "{e:?} does not mention {w:?} for {table}");
+            }
+        };
+        let sun = "[[bodies]]\nname = \"Sun\"\nmass = 1e30\n";
+        let orbit = "orbit = { around = \"Sun\", a = 1e11";
+        refused(
+            &format!("{sun}[[bodies]]\nname = \"Earth\"\nmass = 1e24\nposition = [1e11, 0, 0]\n{orbit} }}\n"),
+            &["Earth", "orbit", "position"],
+        );
+        refused(
+            &format!("{sun}[[bodies]]\nname = \"Earth\"\nmass = 1e24\nvelocity = [0, 3e4, 0]\n{orbit} }}\n"),
+            &["Earth", "orbit", "velocity"],
+        );
+        refused(
+            &format!("{sun}[[bodies]]\nname = \"Earth\"\nmass = 1e24\n{orbit}, true_anomaly = 10, mean_anomaly = 20 }}\n"),
+            &["Earth", "true_anomaly", "mean_anomaly"],
+        );
+        let layers = "layers = [{ outer_radius = 1e6, material = \"iron\" }, { outer_radius = 2e6, material = \"rock\" }]\n";
+        refused(&format!("[[bodies]]\nname = \"Onion\"\nmass = 1e24\n{layers}"), &["Onion", "layers", "mass"]);
+        refused(&format!("[[bodies]]\nname = \"Onion\"\nmaterial = \"ice\"\ncore = \"iron\"\n{layers}"), &["Onion", "material, core"]);
+        refused("[[bodies]]\nname = \"Cored\"\nmass = 1e24\ncore = \"iron\"\n", &["Cored", "core of iron", "mass and a radius"]);
+        refused("[[bodies]]\nname = \"Cored\"\nradius = 1e6\nmaterial = \"rock\"\ncore = \"iron\"\n", &["Cored", "core of iron"]);
+        refused(
+            &format!("{sun}[projectile]\nname = \"Rogue\"\nmass = 1e24\ncore = \"iron\"\nv_infinity = 1\n"),
+            &["projectile", "Rogue", "core of iron"],
+        );
+        refused(
+            &format!("{sun}[projectile]\nname = \"Rogue\"\nradius = 1e6\n{layers}v_infinity = 1\n"),
+            &["projectile", "Rogue", "layers", "radius"],
+        );
+        assert!(build_structure("x", Some(1e24), None, None, Some(Material::Iron), Vec::new()).is_err());
+        assert!(build_structure("x", None, None, Some(Material::Rock), Some(Material::Iron), Vec::new()).is_err());
+        // Consistent tables still build: each key where it belongs, and a
+        // snapshot's layered bodies with their kind and state.
+        let built = Scenario::from_toml(&format!(
+            "{sun}[[bodies]]\nname = \"Earth\"\nmass = 6e24\nradius = 6.4e6\ncore = \"iron\"\n{orbit}, mean_anomaly = 20 }}\n\
+             [[bodies]]\nname = \"Onion\"\nkind = \"moon\"\nposition = [2e11, 0, 0]\nvelocity = [0, 2e4, 0]\n{layers}"
+        ))
+        .unwrap()
+        .build()
+        .unwrap();
+        assert_eq!(built.system.len(), 3);
+        assert_eq!(built.system.find("Earth").unwrap().structure().layers().len(), 2);
+        assert_eq!(built.system.find("Onion").unwrap().structure().layers().len(), 2);
+        let sc = sample_with_duration_and_view();
+        let built = sc.build().unwrap();
+        let snap = Scenario::snapshot(&built.system, &built.config, &built.unit_spec, "snap", &sc).unwrap();
+        assert!(snap.bodies.iter().all(|b| !b.layers.is_empty() && b.kind.is_some() && b.position.is_some()));
+        Scenario::from_toml(&snap.to_toml().unwrap()).unwrap().build().expect("a snapshot builds");
     }
 
     /// A custom material is deserialised as written, so the file can carry a

@@ -428,6 +428,10 @@ pub struct App {
     preset_index: usize,
     show_bodies: bool,
     show_projectile: bool,
+    /// The selection the body list was last drawn for. A selection made
+    /// elsewhere (a click on the canvas, a launch) is scrolled into view
+    /// once, the frame it first appears; the list is then left to the user.
+    list_drawn_for: Option<BodyId>,
     layout_initialised: bool,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     file_path: String,
@@ -527,6 +531,7 @@ impl App {
             preset_index: 0,
             show_bodies: true,
             show_projectile: true,
+            list_drawn_for: None,
             layout_initialised: false,
             file_path: "scenario.toml".into(),
             energy_history: VecDeque::new(),
@@ -1092,18 +1097,27 @@ impl App {
         ui.heading(format!("Bodies ({})", self.sim.system.len()));
         let rows: Vec<(BodyId, String, [u8; 3], f64, &'static str)> =
             self.sim.system.bodies().iter().map(|b| (b.id(), b.name.clone(), b.colour(), b.mass(), b.kind.name())).collect();
+        // A body selected since the list was last drawn (on the canvas, or
+        // by a launch) is brought into view: in a cluster of hundreds the
+        // list shows twenty rows, and the highlighted one lay below them.
+        let reveal = self.selected.filter(|s| self.list_drawn_for != Some(*s));
         egui::ScrollArea::vertical().id_salt("bodylist").max_height(200.0).show(ui, |ui| {
             for (id, name, col, mass, kind) in &rows {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 5.0, c32(*col));
                     let label = format!("{name}  ({kind}, {})", self.fmt_mass(*mass));
-                    if ui.selectable_label(self.selected == Some(*id), label).clicked() {
+                    let row = ui.selectable_label(self.selected == Some(*id), label);
+                    if row.clicked() {
                         self.selected = Some(*id);
+                    }
+                    if reveal == Some(*id) {
+                        row.scroll_to_me(None);
                     }
                 });
             }
         });
+        self.list_drawn_for = self.selected;
         ui.separator();
         if let Some(id) = self.selected {
             if self.sim.system.get(id).is_none() {
@@ -1647,14 +1661,17 @@ impl App {
         // Built as a scenario table (and the shell's `add`) builds it: a
         // mass alone gives a uniform sphere of the material; with a radius
         // too, a two-layer fit when a core is chosen, else a uniform body of
-        // exactly that mass and radius whose material keeps its colour.
+        // exactly that mass and radius whose material keeps its colour. The
+        // core goes with the radius, as its label says ("core (with
+        // radius)"): the fit needs both, and the table refuses a core it
+        // cannot fit.
         let radius = (self.new_radius > 0.0).then_some(self.new_radius * u.length);
         let structure = scenario::build_structure(
             &name,
             Some(self.new_mass * u.mass),
             radius,
             Some(self.new_material.clone()),
-            self.new_core.clone(),
+            radius.and(self.new_core.clone()),
             Vec::new(),
         )
         .map_err(|e| e.to_string())?;
@@ -3205,7 +3222,9 @@ mod tests {
     /// that mass and radius whose material keeps its name, restitution and
     /// colour (the panel's own copy of the rule made it a grey custom
     /// material, so an icy body was drawn grey); with a core, the two-layer
-    /// fit; with no radius, a uniform sphere of the material.
+    /// fit; with no radius, a uniform sphere of the material, the core box
+    /// ("core (with radius)") notwithstanding: a table refuses a core with
+    /// no radius to fit it to, so the panel leaves the core out.
     #[test]
     fn added_bodies_are_built_like_scenario_bodies() {
         let mut app = App::new();
@@ -3221,7 +3240,8 @@ mod tests {
             app.new_core = core.clone();
             let id = app.build_new_body().expect("added");
             let b = app.sim.system.get(id).expect("present");
-            let expected = table((radius > 0.0).then_some(radius), core);
+            let given = (radius > 0.0).then_some(radius);
+            let expected = table(given, given.and(core));
             assert_eq!(b.structure().layers(), expected.layers(), "radius {radius}");
             assert_eq!(b.colour(), Material::Ice.colour(), "radius {radius}: drawn in the material's colour");
             assert_eq!(b.structure().surface_material().name(), "ice");
@@ -3695,6 +3715,73 @@ mod tests {
         }
         assert!(text_rect(&out, "Internal structure (3 layers)").is_some(), "{:?}", texts(&out));
         assert_eq!(layer_rows(&out), 3, "still open with the shell added: {:?}", texts(&out));
+    }
+
+    /// A body selected on the canvas is scrolled into view in the body
+    /// list, which shows some twenty rows of the galaxy's 243: the row of a
+    /// star picked from the view lay far below them, highlighted where
+    /// nobody could see it. The scroll happens once, when the selection
+    /// changes; a list the user then scrolls away stays where they put it,
+    /// and a row clicked in the list itself moves nothing.
+    #[test]
+    fn the_body_list_scrolls_to_a_body_selected_on_the_canvas() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("galaxy-collision").expect("preset"), "Galaxy collision".into());
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1000.0));
+        let frame = |app: &mut App| {
+            let input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            })
+        };
+        // Rows are painted only where the list shows them, so the texts
+        // drawn say which rows are in view.
+        let shows = |out: &egui::FullOutput, name: &str| texts(out).iter().any(|t| t.starts_with(&format!("{name}  (")));
+        let settle = |app: &mut App| {
+            let mut out = frame(app);
+            for _ in 0..30 {
+                out = frame(app); // the scroll is animated over a few frames
+            }
+            out
+        };
+        let out = settle(&mut app);
+        assert!(shows(&out, "Nucleus A") && !shows(&out, "b080"), "{:?}", texts(&out));
+        // Selected elsewhere (as a click on the canvas selects): the list
+        // scrolls to it.
+        let star = app.sim.system.find("b080").map(|b| b.id()).expect("b080");
+        app.selected = Some(star);
+        let out = settle(&mut app);
+        assert!(shows(&out, "b080") && !shows(&out, "Nucleus A"), "{:?}", texts(&out));
+        // Scrolled back to the top by the user, the list stays there while
+        // the selection does not change...
+        let scroll = |app: &mut App, delta: f32| {
+            let events = vec![
+                egui::Event::PointerMoved(Pos2::new(100.0, 60.0)),
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, delta), modifiers: Default::default() },
+            ];
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            });
+        };
+        scroll(&mut app, 5000.0);
+        let out = settle(&mut app);
+        assert!(shows(&out, "Nucleus A") && !shows(&out, "b080"), "{:?}", texts(&out));
+        // ...and a row clicked in the list moves it no further.
+        let row = text_rect(&out, &texts(&out).into_iter().find(|t| t.starts_with("a003  (")).expect("a row")).expect("its rect");
+        let at = row.center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]] {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            });
+        }
+        assert_eq!(app.selected, app.sim.system.find("a003").map(|b| b.id()));
+        let out = settle(&mut app);
+        assert!(shows(&out, "Nucleus A") && shows(&out, "a003"), "{:?}", texts(&out));
     }
 
     /// Zoomed in on a body, its centre can be off the canvas while its disc
