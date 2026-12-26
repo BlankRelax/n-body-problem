@@ -156,6 +156,30 @@ fn parse_kv(tokens: &[&str]) -> (Vec<String>, HashMap<String, String>) {
     (positional, kv)
 }
 
+/// Refuse any `key=value` of `kv` whose key `command` does not read,
+/// naming it and the keys that are read. A misspelt key (`materail=ice`,
+/// `dirr=0,1,0`) was ignored without a word and the command went ahead
+/// without it, the body made of rock and the projectile fired along +x:
+/// the silence `set` already refuses an unknown property with, and a
+/// scenario file a key it does not know.
+fn only_keys(command: &str, kv: &HashMap<String, String>, known: &[&str]) -> Result<()> {
+    let mut unknown: Vec<&str> = kv.keys().map(String::as_str).filter(|k| !known.contains(k)).collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    unknown.sort_unstable();
+    bail!(
+        "{command}: unknown {} {} (it takes {})",
+        if unknown.len() == 1 { "key" } else { "keys" },
+        unknown.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", "),
+        known.join(", ")
+    )
+}
+
+/// The `key=value`s `projectile` reads; `sweep` reads these with `maxtime`,
+/// its `vinf` and `b` being ranges.
+const PROJECTILE_KEYS: [&str; 11] = ["name", "mass", "radius", "material", "core", "vinf", "v_inf", "b", "dir", "offset", "dist"];
+
 /// A number, with any space around it ignored: the parts of a quoted
 /// vector or range (`pos="1, 2, 3"`, `b="19 : 24 : 41"`) arrive with the
 /// spaces that follow their commas and colons, and `' 2'` is a number.
@@ -350,6 +374,12 @@ impl Shell {
             "add" => {
                 let (pos, kv) = parse_kv(args);
                 let name = pos.first().ok_or_else(|| anyhow!("add <name> mass=<m> ..."))?.clone();
+                only_keys("add", &kv, &["mass", "radius", "material", "core", "kind", "pos", "vel", "orbit"])?;
+                // Alternatives, as in a scenario table: the orbit fixed the
+                // state and a `pos=` or `vel=` typed beside it changed nothing.
+                if kv.contains_key("orbit") && (kv.contains_key("pos") || kv.contains_key("vel")) {
+                    bail!("add: give orbit=, or pos= and vel=, not both: the orbit fixes them");
+                }
                 if self.sim.system.find(&name).is_some() {
                     bail!("a body named '{name}' already exists");
                 }
@@ -435,6 +465,7 @@ impl Shell {
                 let id = self.body_id(args[0])?;
                 let around = self.body_id(args[2])?;
                 let (_, kv) = parse_kv(&args[3..]);
+                only_keys("orbit", &kv, &["a", "e", "i", "raan", "argp", "nu"])?;
                 let get = |k: &str, d: f64| -> Result<f64> { kv.get(k).map(|s| parse_f64(s, k)).transpose().map(|v| v.unwrap_or(d)) };
                 let el = Elements {
                     a: get("a", 1.0)? * u.length,
@@ -548,6 +579,9 @@ impl Shell {
             "sweep" => {
                 let (flags, kv) = parse_kv(args);
                 let log = flags.iter().any(|f| f.eq_ignore_ascii_case("log"));
+                if let Some(word) = flags.iter().find(|f| !f.eq_ignore_ascii_case("log")) {
+                    bail!("sweep: unknown word '{word}' (the only flag is log; options are key=value)");
+                }
                 let template = self.projectile_template(&kv)?;
                 let bs = parse_range(kv.get("b").ok_or_else(|| anyhow!("b=lo:hi:n"))?, log)?
                     .into_iter()
@@ -600,11 +634,12 @@ impl Shell {
 
     /// The projectile a sweep varies: every option `projectile` takes
     /// except `vinf` and `b`, which the sweep's ranges set cell by cell (so
-    /// a range given for either is not an error here). Anything not given
-    /// falls back to the loaded `[projectile]`, as it does for `projectile`.
+    /// a range given for either is not an error here), and `maxtime`, the
+    /// sweep's own. Anything not given falls back to the loaded
+    /// `[projectile]`, as it does for `projectile`.
     pub fn projectile_template(&self, kv: &HashMap<String, String>) -> Result<ProjectileSpec> {
         let mut kv = kv.clone();
-        for key in ["vinf", "v_inf", "b"] {
+        for key in ["vinf", "v_inf", "b", "maxtime"] {
             kv.remove(key);
         }
         self.projectile_spec(&kv, true)
@@ -613,6 +648,7 @@ impl Shell {
     /// For a `template` a missing `vinf` gets a placeholder, since the
     /// sweep overwrites it; otherwise it is an error.
     fn projectile_spec(&self, kv: &HashMap<String, String>, template: bool) -> Result<ProjectileSpec> {
+        only_keys(if template { "sweep" } else { "projectile" }, kv, &PROJECTILE_KEYS)?;
         let u = self.units.sys;
         let base = self.projectile.clone();
         let name = kv.get("name").cloned().or_else(|| base.as_ref().map(|b| b.name.clone())).unwrap_or_else(|| "projectile".into());
@@ -902,6 +938,50 @@ mod tests {
         assert_eq!(sh.sim.config().force, ForceMethod::BarnesHut { theta: 0.4 });
         let e = sh.execute("add Rock mass=1e-12 pos=1,two,3").unwrap_err();
         assert!(e.to_string().contains("'two' is not a number"), "{e}");
+    }
+
+    /// A key a command does not read is refused by name, as `set` refuses
+    /// an unknown property and a scenario file a key it does not know,
+    /// where `add`, `projectile`, `sweep` and `orbit` went ahead without it:
+    /// `materail=ice` made a body of rock, `dirr=0,1,0` fired along +x and
+    /// `ecc=0.3` left the orbit circular. An `add` given `orbit=` beside
+    /// `pos=` or `vel=` is refused too, as a body table is (the orbit won
+    /// and the position typed changed nothing), and a word that is not
+    /// `sweep`'s one flag. Nothing is added or moved by a refused command,
+    /// and the keys each command does read still work.
+    #[test]
+    fn a_key_a_command_does_not_read_is_refused_by_name() {
+        let mut sh = shell("inner-solar-system");
+        let n = sh.sim.system.len();
+        let mars = sh.sim.system.find("Mars").unwrap().clone();
+        for (line, words) in [
+            ("add Ceres mass=4.7e-10 materail=ice orbit=Sun,2.77", vec!["add", "'materail'", "mass, radius"]),
+            ("add Ceres mass=4.7e-10 colour=red kind=asteroid", vec!["'colour'"]),
+            ("add Vesta mass=1e-10 pos=3,0,0 orbit=Sun,2.36", vec!["add", "orbit", "pos"]),
+            ("add Vesta mass=1e-10 vel=0,3.6,0 orbit=Sun,2.36", vec!["orbit", "vel"]),
+            ("projectile vinf=2 b=0.4 mass=1e-9 materail=ice", vec!["projectile", "'materail'", "material"]),
+            ("projectile vinf=2 b=0.4 mass=1e-9 dirr=0,1,0", vec!["'dirr'", "dir"]),
+            ("projectile vinf=2 b=0.4 mass=1e-9 maxtime=5", vec!["'maxtime'"]),
+            ("sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 maxtime=0.01 matreial=ice", vec!["sweep", "'matreial'"]),
+            ("sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 lgo", vec!["sweep", "'lgo'", "log"]),
+            ("orbit Mars around Sun a=1.5 ecc=0.3", vec!["orbit", "'ecc'", "a, e, i"]),
+        ] {
+            let e = sh.execute(line).unwrap_err().to_string();
+            for w in words {
+                assert!(e.contains(w), "{line}: {e:?} does not mention {w:?}");
+            }
+            assert_eq!(sh.sim.system.len(), n, "{line}: added a body");
+            assert_eq!(sh.sim.system.find("Mars").unwrap(), &mars, "{line}: moved Mars");
+            assert!(sh.sim.trackers.is_empty(), "{line}: launched a projectile");
+        }
+        assert!(sh.execute("add Ceres mass=4.7e-10 material=ice kind=asteroid orbit=Sun,2.77").unwrap());
+        assert_eq!(sh.sim.system.find("Ceres").unwrap().material(), &Material::Ice);
+        assert!(sh.execute("orbit Mars around Sun a=1.5 e=0.3").unwrap());
+        assert!(sh.execute("sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 maxtime=0.01 log").unwrap());
+        assert!(sh.execute("projectile vinf=2 b=0.4 mass=1e-9 material=ice dir=0,1,0 name=Snowball").unwrap());
+        let snowball = sh.sim.system.find("Snowball").unwrap();
+        assert_eq!(snowball.material(), &Material::Ice);
+        assert!(snowball.velocity.y > 0.0 && snowball.velocity.y.abs() > snowball.velocity.x.abs(), "{}", snowball.velocity);
     }
 
     /// A geometric range needs positive bounds; it must not fall back to
