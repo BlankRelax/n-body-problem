@@ -282,8 +282,15 @@ impl View {
     }
 
     fn project(&self, p: Vec3, rect: Rect) -> (Pos2, f64) {
-        let v = self.rotate(p);
-        (Pos2::new(rect.center().x + (v.x * self.scale) as f32, rect.center().y - (v.y * self.scale) as f32), v.z)
+        self.projector(rect).project(p)
+    }
+
+    /// The projection onto `rect` with its rotation worked out once, for
+    /// the many points of one frame.
+    fn projector(&self, rect: Rect) -> Projector {
+        let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Projector { center: self.center, scale: self.scale, sy, cy, sp, cp, origin: rect.center() }
     }
 
     /// The world point in the plane z = 0 that sits under a screen position.
@@ -299,6 +306,33 @@ impl View {
     fn pan(&mut self, delta: Vec2) {
         let d = Vec3::new(-delta.x as f64 / self.scale, delta.y as f64 / self.scale, 0.0);
         self.center += self.unrotate(d);
+    }
+}
+
+/// A [`View`]'s projection onto a canvas with the sines and cosines of its
+/// turn and tilt taken once: `rotate` takes them afresh for every point,
+/// and the trails ask for 150,000 points a frame.
+#[derive(Clone, Copy)]
+struct Projector {
+    center: Vec3,
+    scale: f64,
+    sy: f64,
+    cy: f64,
+    sp: f64,
+    cp: f64,
+    /// Where the view's centre lands on the screen.
+    origin: Pos2,
+}
+
+impl Projector {
+    /// The screen position of a world point and its depth along the line of sight.
+    #[inline]
+    fn project(&self, p: Vec3) -> (Pos2, f64) {
+        let d = p - self.center;
+        let x1 = self.cy * d.x - self.sy * d.y;
+        let y1 = self.sy * d.x + self.cy * d.y;
+        let (x, y, z) = (x1, self.cp * y1 - self.sp * d.z, self.sp * y1 + self.cp * d.z);
+        (Pos2::new(self.origin.x + (x * self.scale) as f32, self.origin.y - (y * self.scale) as f32), z)
     }
 }
 
@@ -2307,6 +2341,7 @@ impl App {
         let trail_frame = self.trail_frame.map(|(p, s)| Some(Frame::new(self.sim.system.get(p)?, self.sim.system.get(s)?)));
         if self.show_trails && !matches!(trail_frame, Some(None)) {
             let frame = trail_frame.flatten();
+            let proj = self.view.projector(rect);
             for (id, trail) in &self.trails {
                 if trail.len() < 2 {
                     continue;
@@ -2325,7 +2360,7 @@ impl App {
                 let mut pts = TrailSimplifier::new();
                 let (mut lo, mut hi) = (Pos2::new(f32::INFINITY, f32::INFINITY), Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
                 for p in trail {
-                    let q = self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0;
+                    let q = proj.project(frame.map_or(*p, |f| f.to_world(*p))).0;
                     lo = lo.min(q);
                     hi = hi.max(q);
                     if pts.last().is_some_and(|last| last.distance_sq(q) < TRAIL_MIN_STEP * TRAIL_MIN_STEP) {
