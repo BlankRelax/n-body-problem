@@ -262,16 +262,8 @@ struct View {
 }
 
 impl View {
-    fn rotate(&self, p: Vec3) -> Vec3 {
-        let d = p - self.center;
-        let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        let x1 = cy * d.x - sy * d.y;
-        let y1 = sy * d.x + cy * d.y;
-        let z1 = d.z;
-        Vec3::new(x1, cp * y1 - sp * z1, sp * y1 + cp * z1)
-    }
-
+    /// The inverse of [`Projector::project`]'s rotation: a vector in the
+    /// view's frame back into the world's.
     fn unrotate(&self, v: Vec3) -> Vec3 {
         let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
@@ -310,8 +302,8 @@ impl View {
 }
 
 /// A [`View`]'s projection onto a canvas with the sines and cosines of its
-/// turn and tilt taken once: `rotate` takes them afresh for every point,
-/// and the trails ask for 150,000 points a frame.
+/// turn and tilt taken once, where `View::project` takes them afresh for
+/// every point and the trails ask for 150,000 points a frame.
 #[derive(Clone, Copy)]
 struct Projector {
     center: Vec3,
