@@ -438,7 +438,9 @@ save my_system.toml
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
   out ("solar masses", "Earth masses"); a body selected on the canvas is
-  scrolled into view in it. Select one to edit its name (a name typed
+  scrolled into view in it, and only the rows in view are laid out, so a
+  cluster's list costs a frame no more than the Solar System's nine rows.
+  Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not; one that another
   body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it

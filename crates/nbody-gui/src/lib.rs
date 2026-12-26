@@ -1094,29 +1094,45 @@ impl App {
     }
 
     fn bodies_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading(format!("Bodies ({})", self.sim.system.len()));
-        let rows: Vec<(BodyId, String, [u8; 3], f64, &'static str)> =
-            self.sim.system.bodies().iter().map(|b| (b.id(), b.name.clone(), b.colour(), b.mass(), b.kind.name())).collect();
+        let n = self.sim.system.len();
+        ui.heading(format!("Bodies ({n})"));
         // A body selected since the list was last drawn (on the canvas, or
         // by a launch) is brought into view: in a cluster of hundreds the
         // list shows twenty rows, and the highlighted one lay below them.
-        let reveal = self.selected.filter(|s| self.list_drawn_for != Some(*s));
-        egui::ScrollArea::vertical().id_salt("bodylist").max_height(200.0).show(ui, |ui| {
-            for (id, name, col, mass, kind) in &rows {
+        let reveal = self.selected.filter(|s| self.list_drawn_for != Some(*s)).and_then(|s| self.sim.system.index_of(s));
+        // Only the rows the list shows are laid out and painted. Every row
+        // is one widget high (the label's least height, which the colour
+        // dot never exceeds), so which rows are in view follows from the
+        // scroll offset alone, and the list costs what it shows rather
+        // than what it holds: laid out in full, the galaxy's 243 rows took
+        // 0.44 ms a frame and a 1000-body cluster's 2 ms, a name copied
+        // and a label formatted for every body each frame.
+        let row_height = ui.spacing().interact_size.y;
+        let mut clicked = None;
+        egui::ScrollArea::vertical().id_salt("bodylist").max_height(200.0).show_rows(ui, row_height, n, |ui, rows| {
+            if let Some(i) = reveal {
+                // Where the row lies in the list, whether or not it is
+                // among the rows laid out this frame; the scroll area moves
+                // as little as it must to show it, as for a drawn row.
+                let step = row_height + ui.spacing().item_spacing.y;
+                let top = ui.max_rect().top() + (i as f32 - rows.start as f32) * step;
+                let row = Rect::from_min_size(Pos2::new(ui.max_rect().left(), top), Vec2::new(ui.max_rect().width(), row_height));
+                ui.scroll_to_rect(row, None);
+            }
+            for b in &self.sim.system.bodies()[rows] {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, c32(*col));
-                    let label = format!("{name}  ({kind}, {})", self.fmt_mass(*mass));
-                    let row = ui.selectable_label(self.selected == Some(*id), label);
-                    if row.clicked() {
-                        self.selected = Some(*id);
-                    }
-                    if reveal == Some(*id) {
-                        row.scroll_to_me(None);
+                    ui.painter().circle_filled(r.center(), 5.0, c32(b.colour()));
+                    let label = format!("{}  ({}, {})", b.name, b.kind.name(), self.fmt_mass(b.mass()));
+                    if ui.selectable_label(self.selected == Some(b.id()), label).clicked() {
+                        clicked = Some(b.id());
                     }
                 });
             }
         });
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+        }
         self.list_drawn_for = self.selected;
         ui.separator();
         if let Some(id) = self.selected {
