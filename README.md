@@ -547,7 +547,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 179 unit tests and a doctest, among them:
+`cargo test --workspace` runs 180 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -791,4 +791,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   scrolls to a body selected on the canvas, once, when the selection
   changes (a star picked from the galaxy's 243 was highlighted far below
   the twenty rows in view), while a list the user scrolls away afterwards
-  stays where they put it and a row clicked in the list moves nothing.
+  stays where they put it and a row clicked in the list moves nothing,
+  and Fit view with nothing to fit (the canvas cleared, then F, a side
+  panel toggled or an empty file opened) keeps the scale it has, where a
+  pixel per metre made the first body added a disc that filled the
+  canvas.

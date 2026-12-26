@@ -681,7 +681,14 @@ impl App {
         let ext = self.sim.system.extent().max(self.sim.system.bodies().iter().map(|b| b.radius()).fold(0.0, f64::max) * 4.0);
         self.view.center = self.sim.system.center_of_mass();
         let radius_px = 0.46 * self.canvas_size.min_elem().max(200.0) as f64;
-        self.view.scale = if ext > 0.0 { radius_px / ext } else { 1.0 };
+        // With nothing to fit (the canvas cleared, an empty file opened)
+        // the scale is kept: the pixel per metre it fell back to made the
+        // first body added a disc a million pixels across, filling the
+        // canvas until Fit view, while at the last scenario's scale it is
+        // a dot at the origin, where the next body goes.
+        if ext > 0.0 {
+            self.view.scale = radius_px / ext;
+        }
         self.view_touched = false;
     }
 
@@ -3461,6 +3468,37 @@ mod tests {
         assert!((app.view.scale / small - 1.0).abs() < 1e-9, "{} vs {small}", app.view.scale);
         frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
         assert!(app.view.scale > 1.9 * small);
+    }
+
+    /// Fit view with nothing to fit (the canvas cleared, then F, a side
+    /// panel toggled or an empty file opened) set the scale to a pixel per
+    /// metre, so the first body added was a disc of a million pixels that
+    /// filled the canvas until Fit view was pressed again. The scale is kept
+    /// now, the view recentred on the origin and left unshaped, so a resize
+    /// still fits it; a body added afterwards is a dot at the centre.
+    #[test]
+    fn fitting_an_empty_view_keeps_its_scale() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, size: Vec2| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        frame(&mut app, Vec2::new(1200.0, 800.0));
+        let scale = app.view.scale;
+        app.clear_all();
+        app.fit_view();
+        assert_eq!((app.view.scale, app.view.center, app.view_touched), (scale, Vec3::ZERO, false));
+        frame(&mut app, Vec2::new(900.0, 800.0)); // a side panel toggled
+        assert_eq!(app.view.scale, scale);
+        let id = app.build_new_body().expect("added");
+        let radius = app.sim.system.get(id).expect("present").radius();
+        assert!(radius > 1e5 && radius * app.view.scale < 3.0, "{radius} m at {} px/m", app.view.scale);
+        // With a body to fit, Fit view shows it at a tenth of the canvas as before.
+        app.fit_view();
+        assert!((radius * app.view.scale / (0.46 * 800.0 / 4.0) - 1.0).abs() < 1e-9, "{}", radius * app.view.scale);
     }
 
     /// The dt field takes any number, and a step must be positive and
