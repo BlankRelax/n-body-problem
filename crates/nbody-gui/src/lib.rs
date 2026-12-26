@@ -262,16 +262,8 @@ struct View {
 }
 
 impl View {
-    fn rotate(&self, p: Vec3) -> Vec3 {
-        let d = p - self.center;
-        let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        let x1 = cy * d.x - sy * d.y;
-        let y1 = sy * d.x + cy * d.y;
-        let z1 = d.z;
-        Vec3::new(x1, cp * y1 - sp * z1, sp * y1 + cp * z1)
-    }
-
+    /// The inverse of [`Projector::project`]'s rotation: a vector in the
+    /// view's frame back into the world's.
     fn unrotate(&self, v: Vec3) -> Vec3 {
         let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
@@ -282,8 +274,15 @@ impl View {
     }
 
     fn project(&self, p: Vec3, rect: Rect) -> (Pos2, f64) {
-        let v = self.rotate(p);
-        (Pos2::new(rect.center().x + (v.x * self.scale) as f32, rect.center().y - (v.y * self.scale) as f32), v.z)
+        self.projector(rect).project(p)
+    }
+
+    /// The projection onto `rect` with its rotation worked out once, for
+    /// the many points of one frame.
+    fn projector(&self, rect: Rect) -> Projector {
+        let (sy, cy) = (self.yaw + self.frame_yaw).sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Projector { center: self.center, scale: self.scale, sy, cy, sp, cp, origin: rect.center() }
     }
 
     /// The world point in the plane z = 0 that sits under a screen position.
@@ -299,6 +298,33 @@ impl View {
     fn pan(&mut self, delta: Vec2) {
         let d = Vec3::new(-delta.x as f64 / self.scale, delta.y as f64 / self.scale, 0.0);
         self.center += self.unrotate(d);
+    }
+}
+
+/// A [`View`]'s projection onto a canvas with the sines and cosines of its
+/// turn and tilt taken once, where `View::project` takes them afresh for
+/// every point and the trails ask for 150,000 points a frame.
+#[derive(Clone, Copy)]
+struct Projector {
+    center: Vec3,
+    scale: f64,
+    sy: f64,
+    cy: f64,
+    sp: f64,
+    cp: f64,
+    /// Where the view's centre lands on the screen.
+    origin: Pos2,
+}
+
+impl Projector {
+    /// The screen position of a world point and its depth along the line of sight.
+    #[inline]
+    fn project(&self, p: Vec3) -> (Pos2, f64) {
+        let d = p - self.center;
+        let x1 = self.cy * d.x - self.sy * d.y;
+        let y1 = self.sy * d.x + self.cy * d.y;
+        let (x, y, z) = (x1, self.cp * y1 - self.sp * d.z, self.sp * y1 + self.cp * d.z);
+        (Pos2::new(self.origin.x + (x * self.scale) as f32, self.origin.y - (y * self.scale) as f32), z)
     }
 }
 
@@ -655,7 +681,14 @@ impl App {
         let ext = self.sim.system.extent().max(self.sim.system.bodies().iter().map(|b| b.radius()).fold(0.0, f64::max) * 4.0);
         self.view.center = self.sim.system.center_of_mass();
         let radius_px = 0.46 * self.canvas_size.min_elem().max(200.0) as f64;
-        self.view.scale = if ext > 0.0 { radius_px / ext } else { 1.0 };
+        // With nothing to fit (the canvas cleared, an empty file opened)
+        // the scale is kept: the pixel per metre it fell back to made the
+        // first body added a disc a million pixels across, filling the
+        // canvas until Fit view, while at the last scenario's scale it is
+        // a dot at the origin, where the next body goes.
+        if ext > 0.0 {
+            self.view.scale = radius_px / ext;
+        }
         self.view_touched = false;
     }
 
@@ -1094,29 +1127,45 @@ impl App {
     }
 
     fn bodies_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading(format!("Bodies ({})", self.sim.system.len()));
-        let rows: Vec<(BodyId, String, [u8; 3], f64, &'static str)> =
-            self.sim.system.bodies().iter().map(|b| (b.id(), b.name.clone(), b.colour(), b.mass(), b.kind.name())).collect();
+        let n = self.sim.system.len();
+        ui.heading(format!("Bodies ({n})"));
         // A body selected since the list was last drawn (on the canvas, or
         // by a launch) is brought into view: in a cluster of hundreds the
         // list shows twenty rows, and the highlighted one lay below them.
-        let reveal = self.selected.filter(|s| self.list_drawn_for != Some(*s));
-        egui::ScrollArea::vertical().id_salt("bodylist").max_height(200.0).show(ui, |ui| {
-            for (id, name, col, mass, kind) in &rows {
+        let reveal = self.selected.filter(|s| self.list_drawn_for != Some(*s)).and_then(|s| self.sim.system.index_of(s));
+        // Only the rows the list shows are laid out and painted. Every row
+        // is one widget high (the label's least height, which the colour
+        // dot never exceeds), so which rows are in view follows from the
+        // scroll offset alone, and the list costs what it shows rather
+        // than what it holds: laid out in full, the galaxy's 243 rows took
+        // 0.44 ms a frame and a 1000-body cluster's 2 ms, a name copied
+        // and a label formatted for every body each frame.
+        let row_height = ui.spacing().interact_size.y;
+        let mut clicked = None;
+        egui::ScrollArea::vertical().id_salt("bodylist").max_height(200.0).show_rows(ui, row_height, n, |ui, rows| {
+            if let Some(i) = reveal {
+                // Where the row lies in the list, whether or not it is
+                // among the rows laid out this frame; the scroll area moves
+                // as little as it must to show it, as for a drawn row.
+                let step = row_height + ui.spacing().item_spacing.y;
+                let top = ui.max_rect().top() + (i as f32 - rows.start as f32) * step;
+                let row = Rect::from_min_size(Pos2::new(ui.max_rect().left(), top), Vec2::new(ui.max_rect().width(), row_height));
+                ui.scroll_to_rect(row, None);
+            }
+            for b in &self.sim.system.bodies()[rows] {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, c32(*col));
-                    let label = format!("{name}  ({kind}, {})", self.fmt_mass(*mass));
-                    let row = ui.selectable_label(self.selected == Some(*id), label);
-                    if row.clicked() {
-                        self.selected = Some(*id);
-                    }
-                    if reveal == Some(*id) {
-                        row.scroll_to_me(None);
+                    ui.painter().circle_filled(r.center(), 5.0, c32(b.colour()));
+                    let label = format!("{}  ({}, {})", b.name, b.kind.name(), self.fmt_mass(b.mass()));
+                    if ui.selectable_label(self.selected == Some(b.id()), label).clicked() {
+                        clicked = Some(b.id());
                     }
                 });
             }
         });
+        if let Some(id) = clicked {
+            self.selected = Some(id);
+        }
         self.list_drawn_for = self.selected;
         ui.separator();
         if let Some(id) = self.selected {
@@ -2291,6 +2340,7 @@ impl App {
         let trail_frame = self.trail_frame.map(|(p, s)| Some(Frame::new(self.sim.system.get(p)?, self.sim.system.get(s)?)));
         if self.show_trails && !matches!(trail_frame, Some(None)) {
             let frame = trail_frame.flatten();
+            let proj = self.view.projector(rect);
             for (id, trail) in &self.trails {
                 if trail.len() < 2 {
                     continue;
@@ -2309,7 +2359,7 @@ impl App {
                 let mut pts = TrailSimplifier::new();
                 let (mut lo, mut hi) = (Pos2::new(f32::INFINITY, f32::INFINITY), Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
                 for p in trail {
-                    let q = self.view.project(frame.map_or(*p, |f| f.to_world(*p)), rect).0;
+                    let q = proj.project(frame.map_or(*p, |f| f.to_world(*p))).0;
                     lo = lo.min(q);
                     hi = hi.max(q);
                     if pts.last().is_some_and(|last| last.distance_sq(q) < TRAIL_MIN_STEP * TRAIL_MIN_STEP) {
@@ -3418,6 +3468,37 @@ mod tests {
         assert!((app.view.scale / small - 1.0).abs() < 1e-9, "{} vs {small}", app.view.scale);
         frame(&mut app, Vec2::new(1200.0, 800.0), 0.0);
         assert!(app.view.scale > 1.9 * small);
+    }
+
+    /// Fit view with nothing to fit (the canvas cleared, then F, a side
+    /// panel toggled or an empty file opened) set the scale to a pixel per
+    /// metre, so the first body added was a disc of a million pixels that
+    /// filled the canvas until Fit view was pressed again. The scale is kept
+    /// now, the view recentred on the origin and left unshaped, so a resize
+    /// still fits it; a body added afterwards is a dot at the centre.
+    #[test]
+    fn fitting_an_empty_view_keeps_its_scale() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, size: Vec2| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+        };
+        frame(&mut app, Vec2::new(1200.0, 800.0));
+        let scale = app.view.scale;
+        app.clear_all();
+        app.fit_view();
+        assert_eq!((app.view.scale, app.view.center, app.view_touched), (scale, Vec3::ZERO, false));
+        frame(&mut app, Vec2::new(900.0, 800.0)); // a side panel toggled
+        assert_eq!(app.view.scale, scale);
+        let id = app.build_new_body().expect("added");
+        let radius = app.sim.system.get(id).expect("present").radius();
+        assert!(radius > 1e5 && radius * app.view.scale < 3.0, "{radius} m at {} px/m", app.view.scale);
+        // With a body to fit, Fit view shows it at a tenth of the canvas as before.
+        app.fit_view();
+        assert!((radius * app.view.scale / (0.46 * 800.0 / 4.0) - 1.0).abs() < 1e-9, "{}", radius * app.view.scale);
     }
 
     /// The dt field takes any number, and a step must be positive and

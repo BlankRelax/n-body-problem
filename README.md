@@ -438,7 +438,9 @@ save my_system.toml
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
   out ("solar masses", "Earth masses"); a body selected on the canvas is
-  scrolled into view in it. Select one to edit its name (a name typed
+  scrolled into view in it, and only the rows in view are laid out, so a
+  cluster's list costs a frame no more than the Solar System's nine rows.
+  Select one to edit its name (a name typed
   there is kept when the selection moves on, Enter or not; one that another
   body has is refused, as a saved file would not load again), mass, radius,
   material, kind, position and velocity, inspect and edit its shells, put it
@@ -545,7 +547,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 177 unit tests and a doctest, among them:
+`cargo test --workspace` runs 180 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -683,13 +685,22 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   them, and an unclosed quote is refused; a vector or range typed with
   spaces after its commas or colons (`pos="1, 2, 3"` in quotes, `--b "19 :
   24 : 41"` on the command line) is read as its numbers, where `' 2'` was
-  refused as not a number. `set` applies its properties in a fixed order,
+  refused as not a number, and a vector whose first component is negative
+  (`--direction -1,0,0`, a projectile coming in from the +x side) is read
+  as one, where the command line took its `-1` for a flag of its own and
+  refused it. `set` applies its properties in a fixed order,
   so `mass=` and `radius=` together give exactly that mass and radius
   whichever is typed first, an unknown key changes nothing, and a
   rename onto a name in use is refused; a body added or `set` with `mass=`
   and `radius=` is built as a scenario table builds it, through the one
   builder in core, so its custom material keeps the base material's colour,
-  and a mass of zero is refused before anything is applied; `projectile
+  and a mass of zero is refused before anything is applied; a key that
+  `add`, `projectile`, `sweep` or `orbit` does not read (`materail=ice`,
+  `dirr=0,1,0`, `ecc=0.3`) is refused by name, as `set` refuses one and a
+  scenario file refuses a key it does not know, where each went ahead
+  without it (a body of rock, a launch along +x, a circular orbit), and so
+  is an `add` given `orbit=` beside `pos=` or `vel=`, as a body table is,
+  where the orbit won and the position typed changed nothing; `projectile
   material=ice` re-makes the loaded projectile in ice at its mass instead
   of firing the loaded one, and a second launch under the same name is
   numbered (`Rogue 2`) so the saved file reloads; a shell that starts
@@ -780,4 +791,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   scrolls to a body selected on the canvas, once, when the selection
   changes (a star picked from the galaxy's 243 was highlighted far below
   the twenty rows in view), while a list the user scrolls away afterwards
-  stays where they put it and a row clicked in the list moves nothing.
+  stays where they put it and a row clicked in the list moves nothing,
+  and Fit view with nothing to fit (the canvas cleared, then F, a side
+  panel toggled or an empty file opened) keeps the scale it has, where a
+  pixel per metre made the first body added a disc that filled the
+  canvas.
