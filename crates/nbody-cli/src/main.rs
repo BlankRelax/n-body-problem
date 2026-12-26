@@ -83,10 +83,10 @@ enum Command {
         #[arg(long)]
         core: Option<String>,
         /// Approach direction x,y,z (velocity direction at infinity).
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         direction: Option<String>,
         /// Direction of the impact-parameter offset x,y,z.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         offset: Option<String>,
         /// Start distance from the barycentre (length units).
         #[arg(long)]
@@ -618,6 +618,32 @@ mod tests {
         assert!(Cli::try_parse_from(["nbody", "preset", "-o", "out.toml"]).is_err());
         assert!(Cli::try_parse_from(["nbody", "preset", "solar-system", "-o", "out.toml"]).is_ok());
         assert!(Cli::try_parse_from(["nbody", "preset"]).is_ok());
+    }
+
+    /// A vector whose first component is negative starts with a hyphen,
+    /// and `--direction -1,0,0` (a projectile coming in from the +x side)
+    /// was refused as an unexpected argument `-1`, with `--direction=-1,0,0`
+    /// the only way to write it. Both forms are read now, for `--offset`
+    /// too, and a flag after the vector is still a flag.
+    #[test]
+    fn a_vector_may_start_with_a_minus_sign() {
+        let cli = Cli::try_parse_from(["nbody", "projectile", "capture", "--direction", "-1,0,0", "--offset", "-0.5,1,0", "--b", "2"])
+            .expect("parses");
+        let Command::Projectile { direction, offset, b, .. } = cli.cmd else { panic!("not a projectile command") };
+        assert_eq!((direction.as_deref(), offset.as_deref(), b), (Some("-1,0,0"), Some("-0.5,1,0"), Some(2.0)));
+        let cli = Cli::try_parse_from(["nbody", "projectile", "capture", "--direction=-1,0,0"]).expect("parses");
+        let Command::Projectile { direction, .. } = cli.cmd else { panic!("not a projectile command") };
+        assert_eq!(direction.as_deref(), Some("-1,0,0"));
+        // The shell reads the vector the CLI hands it.
+        let shell = open("projectile-capture").unwrap();
+        let mut kv = HashMap::new();
+        kv.insert("dir".to_string(), "-1,0,0".to_string());
+        kv.insert("offset".to_string(), "-0.5,1,0".to_string());
+        let spec = shell.projectile_from_args(&kv).unwrap();
+        assert_eq!(
+            (spec.direction, spec.offset_direction),
+            (-nbody_core::vector::Vec3::X, Some(nbody_core::vector::Vec3::new(-0.5, 1.0, 0.0)))
+        );
     }
 
     /// `nbody preset` lists the presets under their theme headings, as the

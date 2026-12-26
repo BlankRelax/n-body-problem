@@ -545,7 +545,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 177 unit tests and a doctest, among them:
+`cargo test --workspace` runs 178 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -683,7 +683,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   them, and an unclosed quote is refused; a vector or range typed with
   spaces after its commas or colons (`pos="1, 2, 3"` in quotes, `--b "19 :
   24 : 41"` on the command line) is read as its numbers, where `' 2'` was
-  refused as not a number. `set` applies its properties in a fixed order,
+  refused as not a number, and a vector whose first component is negative
+  (`--direction -1,0,0`, a projectile coming in from the +x side) is read
+  as one, where the command line took its `-1` for a flag of its own and
+  refused it. `set` applies its properties in a fixed order,
   so `mass=` and `radius=` together give exactly that mass and radius
   whichever is typed first, an unknown key changes nothing, and a
   rename onto a name in use is refused; a body added or `set` with `mass=`
