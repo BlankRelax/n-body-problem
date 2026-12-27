@@ -548,7 +548,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 185 unit tests and a doctest, among them:
+`cargo test --workspace` runs 187 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -734,7 +734,10 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   quote takes one column of the trajectory CSV `nbody run --output`
   writes, quoted as RFC 4180 has it, where it split its row into nine.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
-  bit, and the allocation-free potential equals the force module's.
+  bit, and the allocation-free potential equals the force module's. A lone
+  body has no potential and so no virial ratio, which `status`, `nbody
+  info` and the GUI's bottom bar leave out with a dash rather than print
+  as NaN, as they did for the giant impact until Theia was launched.
 * **The collision log** writes its impact and escape speeds in the
   scenario's units, as every other line of a report and of the GUI's
   event log does: Theia's bounce and merger in km/hour, a `G = 1` merger

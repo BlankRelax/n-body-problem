@@ -1218,6 +1218,21 @@ mod tests {
         assert!(sh.sim.system.time > 0.0);
     }
 
+    /// A lone body has no potential energy and so no virial ratio: `status`
+    /// (and `nbody info`) wrote "2K/|U| = NaN" for the giant impact before
+    /// Theia is launched; the ratio is left out now, and back once there is
+    /// a pair.
+    #[test]
+    fn status_leaves_the_virial_ratio_out_for_a_lone_body() {
+        let mut sh = shell("giant-impact");
+        let s = report::status(&mut sh.sim, &sh.units);
+        assert!(s.contains("virial 2K/|U| = -\n") && !s.contains("NaN"), "{s}");
+        assert!(sh.execute("projectile").unwrap());
+        let s = report::status(&mut sh.sim, &sh.units);
+        let after = s.split("virial 2K/|U| = ").nth(1).and_then(|rest| rest.split_whitespace().next()).expect("the ratio");
+        assert!(after.parse::<f64>().is_ok_and(|v| v > 0.0), "{s}");
+    }
+
     /// `elements` with a name that is no body's printed "no bodies", of a
     /// system of six, and left the prompt on the same line; it is an error
     /// naming the body now, as `show` is. A system that really has no
