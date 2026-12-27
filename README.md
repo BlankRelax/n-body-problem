@@ -296,8 +296,9 @@ place; `dt` and `[simulation.adaptive]` are alternatives, and a file that
 gives both is refused rather than run with one of them, as is a body given
 both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
-`radius`, `material` or `core` they already fix, or a `core` without both
-the `mass` and the `radius` the two-layer fit needs. The unit names in
+`radius`, `material` or `core` they already fix, a `core` without both
+the `mass` and the `radius` the two-layer fit needs, a negative
+`softening`, or a `duration` or `max_time` that is not positive. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -547,7 +548,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 182 unit tests and a doctest, among them:
+`cargo test --workspace` runs 185 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -633,7 +634,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   core under a mantle of rock, the default material, as the same table
   with `material = "rock"` is (and as the shell's `add ... core=iron`
   is), where the core was dropped without a word and a uniform ball of
-  the mass and radius made instead.
+  the mass and radius made instead. A negative `softening`, which the
+  force law squared into its absolute value while a snapshot wrote the
+  sign back, and a `duration` or `max_time` of zero or less, which ran
+  nothing and reported the run done, are refused when the file is built,
+  as `nbody run --duration` and `--max-time` refuse such a value.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -716,7 +721,11 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   empty picks its step from the bodies added (a thousandth of a year once
   the Earth orbits the Sun, Mercury's thousandth once it is added) until
   `dt` or `adaptive` is given, and `step` refuses an adaptive step that
-  nothing bounds, saying why; a geometric `b` range with a zero bound and
+  nothing bounds, saying why; `run` needs a positive duration and
+  `softening` a non-negative length, and `sweep` a positive `maxtime`,
+  where `run -1` ran nothing and printed the status as if it had and
+  `softening -0.5` acted as 0.5, the force law squaring it, with the sign
+  in every report and saved file; a geometric `b` range with a zero bound and
   `nbody preset -o file` without a name are refused; `nbody preset` lists
   the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying

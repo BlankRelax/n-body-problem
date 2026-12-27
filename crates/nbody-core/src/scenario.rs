@@ -404,6 +404,22 @@ impl Scenario {
     /// Resolve units, build the system and the numerical configuration.
     pub fn build(&self) -> Result<Built, ScenarioError> {
         let u = self.units.resolve()?;
+        // A number that means nothing is refused, not reinterpreted: a
+        // negative softening acted as its absolute value (the force law
+        // squares it) and was written back as given by a snapshot, and a
+        // duration or max_time of zero or less ran nothing and said so
+        // as if it had run.
+        let positive = |x: f64| x > 0.0 && x.is_finite();
+        let softening = self.simulation.softening;
+        if !(softening >= 0.0 && softening.is_finite()) {
+            return Err(ScenarioError::Simulation(format!("softening must be a non-negative finite length, got {softening}")));
+        }
+        if let Some(d) = self.simulation.duration.filter(|d| !positive(*d)) {
+            return Err(ScenarioError::Simulation(format!("duration must be positive and finite, got {d}")));
+        }
+        if let Some(t) = self.projectile.as_ref().and_then(|p| p.max_time).filter(|t| !positive(*t)) {
+            return Err(ScenarioError::Projectile(format!("max_time must be positive and finite, got {t}")));
+        }
         let g = match self.simulation.g {
             Some(gu) => gu * u.length.powi(3) / (u.mass * u.time * u.time),
             None => G_SI,
@@ -799,6 +815,39 @@ velocity = [0, 1, 0]
         assert_eq!(fixed.config.timestep, TimestepPolicy::Fixed { dt: 0.001 });
         let adaptive = Scenario::from_toml("[simulation.adaptive]\neta = 0.01\n").unwrap().build().unwrap();
         assert_eq!(adaptive.config.timestep, TimestepPolicy::Adaptive { eta: 0.01, dt_min: 0.0, dt_max: f64::INFINITY });
+    }
+
+    /// A number that means nothing is refused when the scenario is built,
+    /// not reinterpreted: a negative `softening` acted as its absolute value
+    /// (the force law squares it) and a snapshot wrote the minus sign back,
+    /// and a `duration` or `max_time` of zero or less ran nothing while the
+    /// run reported itself done. Zero softening and positive times build.
+    #[test]
+    fn meaningless_numbers_are_refused() {
+        let base = Scenario::from_toml(SAMPLE).unwrap();
+        let built = |edit: &dyn Fn(&mut Scenario)| {
+            let mut sc = base.clone();
+            edit(&mut sc);
+            sc.build()
+        };
+        for bad in [-0.1, f64::NEG_INFINITY, f64::NAN] {
+            let e = built(&|sc| sc.simulation.softening = bad).unwrap_err().to_string();
+            assert!(e.contains("softening") && e.contains("non-negative"), "{bad}: {e}");
+        }
+        for bad in [0.0, -3.0, f64::INFINITY, f64::NAN] {
+            let e = built(&|sc| sc.simulation.duration = Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("duration") && e.contains("positive"), "{bad}: {e}");
+            let e = built(&|sc| sc.projectile.as_mut().unwrap().max_time = Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("max_time") && e.contains("positive"), "{bad}: {e}");
+        }
+        let ok = built(&|sc| {
+            sc.simulation.softening = 0.01;
+            sc.simulation.duration = Some(12.0);
+            sc.projectile.as_mut().unwrap().max_time = Some(5.0);
+        })
+        .unwrap();
+        assert_relative_eq!(ok.system.softening, 0.01 * AU, max_relative = 1e-12);
+        assert!(built(&|sc| sc.simulation.softening = 0.0).is_ok());
     }
 
     /// A misspelt key is refused by name instead of silently falling back
