@@ -821,8 +821,10 @@ impl App {
     /// is recorded for the sparkline and its maximum.
     fn after_steps(&mut self, n_before: usize) {
         if self.sim.collisions.len() > n_before {
-            let lines: Vec<String> =
-                self.sim.collisions[n_before..].iter().map(|e| format!("t = {}: {}", self.fmt_time(e.time), e.describe())).collect();
+            let lines: Vec<String> = self.sim.collisions[n_before..]
+                .iter()
+                .map(|e| format!("t = {}: {}", self.fmt_time(e.time), e.describe_with(&|v| self.fmt_speed(v))))
+                .collect();
             for line in lines {
                 self.log_line(line);
             }
@@ -3337,6 +3339,8 @@ mod tests {
         assert_eq!(app.log.len(), lines + 1);
         let last = app.log.back().expect("a log line");
         assert!(last.contains("Castor") && last.contains("Pollux") && last.contains("merged"), "{last}");
+        // Its speeds in the scenario's units, as the rest of the display.
+        assert!(last.contains("au/year") && !last.contains("km/s"), "{last}");
         assert_eq!(app.energy_history.len(), samples + steps);
     }
 

@@ -372,7 +372,7 @@ pub fn collisions(sim: &Simulation, u: &Units) -> String {
     }
     let mut out = String::new();
     for e in &sim.collisions {
-        let _ = write!(out, "t = {:>14}: {}", u.time(e.time), e.describe());
+        let _ = write!(out, "t = {:>14}: {}", u.time(e.time), e.describe_with(&|v| u.speed(v)));
         if e.count > 1 {
             let _ = write!(out, " (last at t = {})", u.time(e.last_time));
         }

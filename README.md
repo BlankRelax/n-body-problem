@@ -547,7 +547,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 181 unit tests and a doctest, among them:
+`cargo test --workspace` runs 182 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -726,6 +726,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   writes, quoted as RFC 4180 has it, where it split its row into nine.
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's.
+* **The collision log** writes its impact and escape speeds in the
+  scenario's units, as every other line of a report and of the GUI's
+  event log does: Theia's bounce and merger in km/hour, a `G = 1` merger
+  in m/s, where the log said km/s for both and read "impact 0.005 km/s
+  vs escape 0.006 km/s" for the Klemperer stars, whose speeds are of
+  order one.
 * **The web build** is opened in a headless Chromium by `scripts/check.mjs`
   after `scripts/build.mjs` has made it: the static site and the one-file
   page must each start the simulator, draw the interface on a sized canvas

@@ -1145,6 +1145,41 @@ mod tests {
         assert!((sun.position - Vec3::new(0.0, 2.0 * AU, 0.0)).norm() < 1e-12 * AU, "{}", sun.position);
     }
 
+    /// The collision log writes its impact and escape speeds in the
+    /// scenario's units, as every other line of a report does: Theia's
+    /// bounce and merger in km/hour, the Klemperer stars' mergers (G = 1 in
+    /// metres and seconds, speeds of order one) in m/s, where the log said
+    /// km/s for both and read "impact 0.005 km/s vs escape 0.006 km/s" for
+    /// the stars. An event asked without units still reads in km/s.
+    #[test]
+    fn the_collision_log_speaks_the_scenarios_units() {
+        let mut sh = shell("giant-impact");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("run 12").unwrap());
+        assert_eq!(sh.sim.collisions.len(), 2, "{:?}", sh.sim.collisions);
+        let log = report::collisions(&sh.sim, &sh.units);
+        assert!(log.contains("km/hour") && !log.contains("km/s"), "{log}");
+        for e in &sh.sim.collisions {
+            let expected = format!("impact {} vs escape {}", sh.units.speed(e.impact_speed), sh.units.speed(e.escape_speed));
+            assert!(log.contains(&expected), "{expected:?} not in {log:?}");
+        }
+        let e = &sh.sim.collisions[0];
+        assert!(e.describe().contains(&format!("impact {:.3} km/s", e.impact_speed / 1e3)), "{}", e.describe());
+        // G = 1 in metres and seconds, as the Klemperer rosette has it: two
+        // unit masses meeting at a speed of order one merge at "1.2 m/s".
+        let sc = Scenario { simulation: scenario::SimulationSpec { g: Some(1.0), ..Default::default() }, ..Default::default() };
+        let mut sh = Shell::from_built(sc.build().unwrap(), "unit".into(), sc).unwrap();
+        sh.quiet = true;
+        assert!(sh.execute("add A mass=1 radius=0.1").unwrap());
+        assert!(sh.execute("add B mass=1 radius=0.1 pos=0.6,0,0 vel=-1,0,0").unwrap());
+        assert!(sh.execute("run 1").unwrap());
+        assert_eq!(sh.sim.collisions.len(), 1, "{:?}", sh.sim.collisions);
+        let e = &sh.sim.collisions[0];
+        assert!(e.impact_speed > 1.0 && e.impact_speed < 10.0, "{}", e.impact_speed);
+        let log = report::collisions(&sh.sim, &sh.units);
+        assert!(log.contains(&format!("impact {} m/s", sig(e.impact_speed))) && !log.contains("km/s"), "{log}");
+    }
+
     /// `elements` with a name that is no body's printed "no bodies", of a
     /// system of six, and left the prompt on the same line; it is an error
     /// naming the body now, as `show` is. A system that really has no
