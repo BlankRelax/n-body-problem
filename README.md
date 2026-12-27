@@ -547,7 +547,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 180 unit tests and a doctest, among them:
+`cargo test --workspace` runs 181 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -569,7 +569,16 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
-  both forms of Kepler's equation to 1e-12.
+  both forms of Kepler's equation to 1e-12. A body released from rest is
+  reported on the radial ellipse it falls along, `a = r/2` with its
+  apoapsis where the body starts and a period of twice the fall time,
+  bound as its energy says: the conic is told by the sign of the energy,
+  where `e = 1` had it classed parabolic and unbound, with `a = ∞`, no
+  period and an infinite Hill radius against a negative energy, which is
+  how `nbody info`, `show` and the body editor read the Pythagorean
+  bodies, which start at rest. Thrown out at the escape speed it is
+  parabolic, faster hyperbolic, and a near-parabolic ellipse keeps the
+  apoapsis `p/(1 − e)` gives.
 * **Solar System preset periods** match `a^{3/2}` for all eight planets.
 * **Lagrange points** are equilibria of the co-rotating frame for mass
   ratios from 1e-3 to 1:2; the collinear points' growth rates equal those

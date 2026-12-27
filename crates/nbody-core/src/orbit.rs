@@ -143,9 +143,15 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
     let energy = 0.5 * v2 - mu / rn;
     let p = hn * hn / mu;
 
-    let kind = if (e - 1.0).abs() < tiny {
+    // The conic is told by the sign of the energy, not by `e`: a body
+    // falling straight in (released from rest, say) has `e = 1` exactly
+    // with `h = 0`, and is bound all the same, on the degenerate ellipse
+    // `a = −μ/2ε` with its periapsis at the focus, not on a parabola. Only
+    // an energy that vanishes against the scale of its two terms, `μ/r`,
+    // is parabolic.
+    let kind = if energy.abs() < tiny * mu / rn {
         OrbitKind::Parabolic
-    } else if e < 1.0 {
+    } else if energy < 0.0 {
         OrbitKind::Elliptic
     } else {
         OrbitKind::Hyperbolic
@@ -196,8 +202,11 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
     };
 
     let periapsis = p / (1.0 + e);
+    // The apoapsis as `a(1 + e)` rather than `p/(1 − e)`: the two agree,
+    // and the radial ellipse (`p = 0`, `e = 1`) has one, `2a`, where the
+    // quotient is 0/0.
     let (apoapsis, period, v_infinity) = match kind {
-        OrbitKind::Elliptic => (Some(p / (1.0 - e)), Some(2.0 * PI * (a * a * a / mu).sqrt()), None),
+        OrbitKind::Elliptic => (Some(a * (1.0 + e)), Some(2.0 * PI * (a * a * a / mu).sqrt()), None),
         OrbitKind::Parabolic => (None, None, Some(0.0)),
         OrbitKind::Hyperbolic => (None, None, Some((2.0 * energy).sqrt())),
     };
@@ -516,6 +525,50 @@ mod tests {
         assert_relative_eq!(back.elements.e, 1.5, max_relative = 1e-9);
         assert_relative_eq!(back.v_infinity.unwrap(), (mu / 2.0f64).sqrt(), max_relative = 1e-9);
         assert_relative_eq!(back.elements.true_anomaly, 2.0 * PI - 1.0, max_relative = 1e-9);
+    }
+
+    /// A body released from rest falls straight in: `e = 1` with no angular
+    /// momentum, and bound. That is the degenerate ellipse with `a = r/2`,
+    /// its periapsis at the focus, its apoapsis where the body starts and a
+    /// period of twice the free-fall time `(π/2) sqrt(r³/2μ)`, not a
+    /// parabola: classed by its eccentricity it was parabolic and unbound,
+    /// `a = ∞` and `T` undefined against a negative energy (the Pythagorean
+    /// bodies, which start at rest, read so, with an infinite Hill radius).
+    /// Released at the escape speed it is parabolic, faster hyperbolic, and
+    /// a near-parabolic ellipse is still an ellipse with the apoapsis
+    /// `p/(1 − e)` gives.
+    #[test]
+    fn a_body_released_from_rest_falls_along_a_radial_ellipse() {
+        let mu = 1.3;
+        let r = Vec3::new(0.0, 3.0, 4.0);
+        let el = elements_from_state(mu, r, Vec3::ZERO);
+        assert_eq!(el.kind, OrbitKind::Elliptic);
+        assert!(el.is_bound());
+        assert_relative_eq!(el.elements.a, 2.5, max_relative = 1e-12);
+        assert_relative_eq!(el.elements.e, 1.0, max_relative = 1e-12);
+        assert_eq!(el.periapsis, 0.0);
+        assert_relative_eq!(el.apoapsis.unwrap(), 5.0, max_relative = 1e-12);
+        let fall = 0.5 * PI * (125.0 / (2.0 * mu)).sqrt();
+        assert_relative_eq!(el.period.unwrap(), 2.0 * fall, max_relative = 1e-12);
+        assert_relative_eq!(el.elements.true_anomaly, PI, max_relative = 1e-12);
+        assert_eq!(el.v_infinity, None);
+        // Thrown outward along the radius: bound below the escape speed, parabolic at it, unbound above.
+        let v_esc = (2.0 * mu / 5.0).sqrt();
+        let radial = |v: f64| elements_from_state(mu, r, r.normalized() * v);
+        assert_eq!(radial(0.5 * v_esc).kind, OrbitKind::Elliptic);
+        assert_relative_eq!(radial(0.5 * v_esc).apoapsis.unwrap(), 2.0 * radial(0.5 * v_esc).elements.a, max_relative = 1e-12);
+        assert_eq!(radial(v_esc).kind, OrbitKind::Parabolic);
+        assert_eq!(radial(v_esc).v_infinity, Some(0.0));
+        let out = radial(1.5 * v_esc);
+        assert_eq!(out.kind, OrbitKind::Hyperbolic);
+        assert!(out.elements.a < 0.0 && out.v_infinity.unwrap() > 0.0);
+        // A thin ellipse, e = 1 − 1e-9, from its elements and back.
+        let thin = Elements { a: 2.0, e: 1.0 - 1e-9, inclination: 0.4, raan: 1.0, arg_periapsis: 2.0, true_anomaly: 0.3 };
+        let (rt, vt) = state_from_elements(mu, &thin).unwrap();
+        let back = elements_from_state(mu, rt, vt);
+        assert_eq!(back.kind, OrbitKind::Elliptic);
+        assert_relative_eq!(back.elements.a, 2.0, max_relative = 1e-6);
+        assert_relative_eq!(back.apoapsis.unwrap(), back.elements.semi_latus_rectum() / (1.0 - back.elements.e), max_relative = 1e-9);
     }
 
     #[test]
