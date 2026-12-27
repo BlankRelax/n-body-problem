@@ -132,28 +132,39 @@ fn one() -> u32 {
 }
 
 impl CollisionEvent {
+    /// A line for a log with the speeds in km/s:
+    /// [`describe_with`](Self::describe_with) for a caller without units of
+    /// its own.
     pub fn describe(&self) -> String {
+        self.describe_with(&|v| format!("{:.3} km/s", v / 1e3))
+    }
+
+    /// A line for a log, the impact and escape speeds written by `speed`:
+    /// in the scenario's units, as the CLI's reports and the GUI's log
+    /// write every other quantity, where km/s read "0.005 km/s" for the
+    /// Klemperer stars, whose speeds are of order one with `G = 1`.
+    pub fn describe_with(&self, speed: &dyn Fn(f64) -> String) -> String {
         match &self.outcome {
             CollisionOutcome::Merged { survivor, .. } => {
                 let keep = if *survivor == self.a { &self.a_name } else { &self.b_name };
                 format!(
-                    "{} and {} merged into {} (impact {:.3} km/s vs escape {:.3} km/s, angle {:.0}°)",
+                    "{} and {} merged into {} (impact {} vs escape {}, angle {:.0}°)",
                     self.a_name,
                     self.b_name,
                     keep,
-                    self.impact_speed / 1e3,
-                    self.escape_speed / 1e3,
+                    speed(self.impact_speed),
+                    speed(self.escape_speed),
                     self.impact_angle.to_degrees()
                 )
             }
             CollisionOutcome::Bounced { restitution } => {
                 let mut s = format!(
-                    "{} and {} bounced, e={:.2} (impact {:.3} km/s vs escape {:.3} km/s, angle {:.0}°)",
+                    "{} and {} bounced, e={:.2} (impact {} vs escape {}, angle {:.0}°)",
                     self.a_name,
                     self.b_name,
                     restitution,
-                    self.impact_speed / 1e3,
-                    self.escape_speed / 1e3,
+                    speed(self.impact_speed),
+                    speed(self.escape_speed),
                     self.impact_angle.to_degrees()
                 );
                 if self.count > 1 {

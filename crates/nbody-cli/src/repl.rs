@@ -500,7 +500,7 @@ impl Shell {
                 }
             }
             "run" => {
-                let d = parse_f64(args.first().ok_or_else(|| anyhow!("run <duration>"))?, "duration")? * u.time;
+                let d = parse_positive(args.first().ok_or_else(|| anyhow!("run <duration>"))?, "duration")? * u.time;
                 self.advance_with_progress(d);
                 print!("{}", report::status(&mut self.sim, &self.units));
             }
@@ -535,7 +535,13 @@ impl Shell {
                 println!("collisions: {m}");
             }
             "softening" => {
-                let e = parse_f64(args.first().ok_or_else(|| anyhow!("softening <length>"))?, "softening")? * u.length;
+                let e = parse_f64(args.first().ok_or_else(|| anyhow!("softening <length>"))?, "softening")?;
+                // The force law squares it, so a negative length would act
+                // as its absolute value while every report carried the sign.
+                if !(e >= 0.0 && e.is_finite()) {
+                    bail!("softening must be a non-negative finite length (got {e})");
+                }
+                let e = e * u.length;
                 self.sim.system.softening = e;
                 self.sim.reset_baseline();
                 println!("softening {}", self.units.len(e));
@@ -593,7 +599,7 @@ impl Shell {
                     .collect::<Vec<_>>();
                 let max_time = kv
                     .get("maxtime")
-                    .map(|s| parse_f64(s, "maxtime"))
+                    .map(|s| parse_positive(s, "maxtime"))
                     .transpose()?
                     .map(|t| t * u.time)
                     .or(self.projectile_max_time)
@@ -1143,6 +1149,88 @@ mod tests {
         assert!((sh.sim.system.time / (2.0 * YEAR) - 1.0).abs() < 1e-12, "t = {}", sh.sim.system.time);
         let sun = sh.sim.system.find("Sun").unwrap();
         assert!((sun.position - Vec3::new(0.0, 2.0 * AU, 0.0)).norm() < 1e-12 * AU, "{}", sun.position);
+    }
+
+    /// The collision log writes its impact and escape speeds in the
+    /// scenario's units, as every other line of a report does: Theia's
+    /// bounce and merger in km/hour, the Klemperer stars' mergers (G = 1 in
+    /// metres and seconds, speeds of order one) in m/s, where the log said
+    /// km/s for both and read "impact 0.005 km/s vs escape 0.006 km/s" for
+    /// the stars. An event asked without units still reads in km/s.
+    #[test]
+    fn the_collision_log_speaks_the_scenarios_units() {
+        let mut sh = shell("giant-impact");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("run 12").unwrap());
+        assert_eq!(sh.sim.collisions.len(), 2, "{:?}", sh.sim.collisions);
+        let log = report::collisions(&sh.sim, &sh.units);
+        assert!(log.contains("km/hour") && !log.contains("km/s"), "{log}");
+        for e in &sh.sim.collisions {
+            let expected = format!("impact {} vs escape {}", sh.units.speed(e.impact_speed), sh.units.speed(e.escape_speed));
+            assert!(log.contains(&expected), "{expected:?} not in {log:?}");
+        }
+        let e = &sh.sim.collisions[0];
+        assert!(e.describe().contains(&format!("impact {:.3} km/s", e.impact_speed / 1e3)), "{}", e.describe());
+        // G = 1 in metres and seconds, as the Klemperer rosette has it: two
+        // unit masses meeting at a speed of order one merge at "1.2 m/s".
+        let sc = Scenario { simulation: scenario::SimulationSpec { g: Some(1.0), ..Default::default() }, ..Default::default() };
+        let mut sh = Shell::from_built(sc.build().unwrap(), "unit".into(), sc).unwrap();
+        sh.quiet = true;
+        assert!(sh.execute("add A mass=1 radius=0.1").unwrap());
+        assert!(sh.execute("add B mass=1 radius=0.1 pos=0.6,0,0 vel=-1,0,0").unwrap());
+        assert!(sh.execute("run 1").unwrap());
+        assert_eq!(sh.sim.collisions.len(), 1, "{:?}", sh.sim.collisions);
+        let e = &sh.sim.collisions[0];
+        assert!(e.impact_speed > 1.0 && e.impact_speed < 10.0, "{}", e.impact_speed);
+        let log = report::collisions(&sh.sim, &sh.units);
+        assert!(log.contains(&format!("impact {} m/s", sig(e.impact_speed))) && !log.contains("km/s"), "{log}");
+    }
+
+    /// `run` needs a positive duration and `softening` a non-negative
+    /// length, and `sweep` a positive `maxtime`: `run -1` ran nothing and
+    /// printed the status as if it had, and `softening -0.5` was taken as
+    /// 0.5 (the force law squares it) while reports and saved files carried
+    /// the minus sign. Nothing is changed by a refused command.
+    #[test]
+    fn run_and_softening_refuse_meaningless_numbers() {
+        let mut sh = shell("inner-solar-system");
+        for line in [
+            "run -1",
+            "run 0",
+            "run inf",
+            "run nan",
+            "sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 maxtime=-1",
+            "sweep vinf=0.5:2:2 b=1:3:2 mass=1e-9 maxtime=0",
+        ] {
+            let e = sh.execute(line).unwrap_err().to_string();
+            assert!(e.contains("positive"), "{line}: {e}");
+            assert_eq!(sh.sim.system.time, 0.0, "{line} moved the clock");
+        }
+        for line in ["softening -0.5", "softening nan", "softening inf"] {
+            let e = sh.execute(line).unwrap_err().to_string();
+            assert!(e.contains("softening") && e.contains("non-negative"), "{line}: {e}");
+            assert_eq!(sh.sim.system.softening, 0.0, "{line} set the softening");
+        }
+        assert!(sh.execute("softening 0").unwrap());
+        assert!(sh.execute("softening 0.001").unwrap());
+        assert!((sh.sim.system.softening / (0.001 * sh.units.sys.length) - 1.0).abs() < 1e-12);
+        assert!(sh.execute("run 0.01").unwrap());
+        assert!(sh.sim.system.time > 0.0);
+    }
+
+    /// A lone body has no potential energy and so no virial ratio: `status`
+    /// (and `nbody info`) wrote "2K/|U| = NaN" for the giant impact before
+    /// Theia is launched; the ratio is left out now, and back once there is
+    /// a pair.
+    #[test]
+    fn status_leaves_the_virial_ratio_out_for_a_lone_body() {
+        let mut sh = shell("giant-impact");
+        let s = report::status(&mut sh.sim, &sh.units);
+        assert!(s.contains("virial 2K/|U| = -\n") && !s.contains("NaN"), "{s}");
+        assert!(sh.execute("projectile").unwrap());
+        let s = report::status(&mut sh.sim, &sh.units);
+        let after = s.split("virial 2K/|U| = ").nth(1).and_then(|rest| rest.split_whitespace().next()).expect("the ratio");
+        assert!(after.parse::<f64>().is_ok_and(|v| v > 0.0), "{s}");
     }
 
     /// `elements` with a name that is no body's printed "no bodies", of a

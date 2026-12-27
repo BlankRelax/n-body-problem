@@ -242,6 +242,16 @@ fn run() -> Result<()> {
     }
 }
 
+/// A time given on the command line, which must be positive and finite:
+/// `--duration=0` ran nothing and reported itself done, and `--max-time=-5`
+/// gave a projectile no time at all and then reported no verdict within it.
+fn positive_time(value: Option<f64>, flag: &str) -> Result<Option<f64>> {
+    match value {
+        Some(t) if !(t > 0.0 && t.is_finite()) => Err(anyhow!("{flag} must be positive and finite, got {t}")),
+        other => Ok(other),
+    }
+}
+
 fn open(scenario: &str) -> Result<Shell> {
     let sc = Shell::load_scenario(scenario)?;
     let name = if sc.name.is_empty() { scenario.to_string() } else { sc.name.clone() };
@@ -308,7 +318,7 @@ fn cmd_run(
     if let Some(c) = collisions {
         shell.sim.set_collisions(CollisionMode::parse(&c).ok_or_else(|| anyhow!("unknown collision mode '{c}'"))?);
     }
-    let duration = duration
+    let duration = positive_time(duration, "--duration")?
         .map(|d| d * u.sys.time)
         .or_else(|| shell.scenario.simulation.duration.map(|d| d * u.sys.time))
         .ok_or_else(|| anyhow!("give --duration (the scenario has none)"))?;
@@ -363,7 +373,8 @@ fn cmd_projectile(
     // The shell's messages speak its own syntax (`mass=<m>`); name the flags.
     let spec =
         shell.projectile_from_args(&kv).context("on the command line the projectile is given with --v-inf, --b and --mass or --radius")?;
-    let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
+    let max_time =
+        positive_time(max_time, "--max-time")?.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
 
     println!("== {} ==", shell.name);
     if !shell.scenario.description.is_empty() {
@@ -453,7 +464,8 @@ fn cmd_sweep(
     let template = shell.projectile_template(&kv).context("on the command line the sweep's projectile is given with --mass or --radius")?;
     let bs: Vec<f64> = repl::parse_range(b, log_b)?.into_iter().map(|x| x * u.sys.length).collect();
     let vs: Vec<f64> = repl::parse_range(v_inf, false)?.into_iter().map(|x| x * u.sys.velocity()).collect();
-    let max_time = max_time.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
+    let max_time =
+        positive_time(max_time, "--max-time")?.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
     println!("== {} == sweep of {} × {} projectile experiments, max {} each", shell.name, vs.len(), bs.len(), u.time(max_time));
     let result = shell.run_sweep(&template, &bs, &vs, max_time);
     print!("{}", shell.sweep_report(&result));
@@ -644,6 +656,18 @@ mod tests {
             (spec.direction, spec.offset_direction),
             (-nbody_core::vector::Vec3::X, Some(nbody_core::vector::Vec3::new(-0.5, 1.0, 0.0)))
         );
+    }
+
+    /// `--duration` and `--max-time` must be positive and finite, named in
+    /// the error; a flag not given is left to the scenario.
+    #[test]
+    fn command_line_times_must_be_positive() {
+        for bad in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+            let e = positive_time(Some(bad), "--duration").unwrap_err().to_string();
+            assert!(e.starts_with("--duration must be positive"), "{bad}: {e}");
+        }
+        assert_eq!(positive_time(Some(2.5), "--max-time").unwrap(), Some(2.5));
+        assert_eq!(positive_time(None, "--max-time").unwrap(), None);
     }
 
     /// `nbody preset` lists the presets under their theme headings, as the

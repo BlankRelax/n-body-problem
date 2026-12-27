@@ -296,7 +296,13 @@ afresh and the pass repeated until none that approaches remains.
 
 State ↔ element conversions use the standard perifocal frame with the
 rotation `R_z(Ω) R_x(i) R_z(ω)`. Circular and equatorial degeneracies are
-handled explicitly (argument of latitude / true longitude). Kepler's
+handled explicitly (argument of latitude / true longitude), and so is the
+radial one: the conic is told by the sign of the specific energy, so a
+body released from rest, with `e = 1` and no angular momentum, is on the
+degenerate ellipse `a = −μ/2ε` with its apoapsis where it starts and a
+period of twice the fall time, not on a parabola; only an energy that
+vanishes against `μ/r` is parabolic, and the apoapsis is taken as
+`a(1 + e)`, which the radial ellipse has where `p/(1 − e)` is 0/0. Kepler's
 equation is solved by Newton iteration in both the elliptic (`E − e sin E =
 M`) and hyperbolic (`e sinh H − H = M`) forms. Scale lengths provided:
 

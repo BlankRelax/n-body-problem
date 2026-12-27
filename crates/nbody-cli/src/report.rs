@@ -280,8 +280,10 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
         sim.config().force.name(),
         sim.config().collisions
     );
-    let _ =
-        writeln!(out, "E = {:+.6e} J  (K = {:.6e}, U = {:+.6e}), virial 2K/|U| = {:.4}", d.total, d.kinetic, d.potential, d.virial_ratio);
+    // Undefined without a potential (one body, or none): a dash, as the
+    // elements table writes a quantity an orbit does not have.
+    let virial = if d.virial_ratio.is_finite() { format!("{:.4}", d.virial_ratio) } else { "-".to_string() };
+    let _ = writeln!(out, "E = {:+.6e} J  (K = {:.6e}, U = {:+.6e}), virial 2K/|U| = {virial}", d.total, d.kinetic, d.potential);
     let _ = writeln!(
         out,
         "relative drift: energy {:+.3e} (max {:.3e}), momentum {:.3e}, angular momentum {:.3e}",
@@ -372,7 +374,7 @@ pub fn collisions(sim: &Simulation, u: &Units) -> String {
     }
     let mut out = String::new();
     for e in &sim.collisions {
-        let _ = write!(out, "t = {:>14}: {}", u.time(e.time), e.describe());
+        let _ = write!(out, "t = {:>14}: {}", u.time(e.time), e.describe_with(&|v| u.speed(v)));
         if e.count > 1 {
             let _ = write!(out, " (last at t = {})", u.time(e.last_time));
         }

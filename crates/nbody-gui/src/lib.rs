@@ -821,8 +821,10 @@ impl App {
     /// is recorded for the sparkline and its maximum.
     fn after_steps(&mut self, n_before: usize) {
         if self.sim.collisions.len() > n_before {
-            let lines: Vec<String> =
-                self.sim.collisions[n_before..].iter().map(|e| format!("t = {}: {}", self.fmt_time(e.time), e.describe())).collect();
+            let lines: Vec<String> = self.sim.collisions[n_before..]
+                .iter()
+                .map(|e| format!("t = {}: {}", self.fmt_time(e.time), e.describe_with(&|v| self.fmt_speed(v))))
+                .collect();
             for line in lines {
                 self.log_line(line);
             }
@@ -2119,7 +2121,10 @@ impl App {
             ui.separator();
             ui.label(format!("last dt = {}", self.fmt_time(self.sim.last_dt)));
             ui.separator();
-            ui.label(format!("E = {:+.4e} J, 2K/|U| = {:.3}", d.total, d.virial_ratio));
+            // Undefined without a potential (one body, or none), so a dash
+            // rather than NaN: the giant impact starts with the proto-Earth alone.
+            let virial = if d.virial_ratio.is_finite() { format!("{:.3}", d.virial_ratio) } else { "-".into() };
+            ui.label(format!("E = {:+.4e} J, 2K/|U| = {virial}", d.total));
             ui.separator();
             let colour = if e.abs() < 1e-6 {
                 Color32::from_rgb(90, 220, 120)
@@ -3337,6 +3342,8 @@ mod tests {
         assert_eq!(app.log.len(), lines + 1);
         let last = app.log.back().expect("a log line");
         assert!(last.contains("Castor") && last.contains("Pollux") && last.contains("merged"), "{last}");
+        // Its speeds in the scenario's units, as the rest of the display.
+        assert!(last.contains("au/year") && !last.contains("km/s"), "{last}");
         assert_eq!(app.energy_history.len(), samples + steps);
     }
 
@@ -4066,6 +4073,35 @@ mod tests {
         assert!(app.lagging && warns(&mut app));
         app.load_scenario(presets::preset("earth-moon").expect("preset"), "Earth and Moon".into());
         assert!(!app.running && !app.lagging && !warns(&mut app));
+    }
+
+    /// A lone body has no potential energy and so no virial ratio: the
+    /// bottom bar read "2K/|U| = NaN" for the giant impact until Theia was
+    /// launched. It reads a dash now, and the ratio again once there is a pair.
+    #[test]
+    fn the_bottom_bar_shows_no_virial_ratio_for_a_lone_body() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "Giant impact".into());
+        assert_eq!(app.sim.system.len(), 1);
+        let ctx = egui::Context::default();
+        // A bottom panel is one widget tall until it has measured its
+        // content once; the second frame shows it all.
+        let shown = |app: &mut App| {
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            texts(&out.expect("two frames")).join("\n")
+        };
+        let t = shown(&mut app);
+        assert!(t.contains("2K/|U| = -") && !t.contains("NaN"), "{t}");
+        let spec = app.projectile_spec().expect("Theia");
+        app.sim.inject_projectile(&spec).expect("launched");
+        let t = shown(&mut app);
+        let after = t.split("2K/|U| = ").nth(1).and_then(|rest| rest.split_whitespace().next()).expect("the ratio");
+        assert!(after.parse::<f64>().is_ok_and(|v| v > 0.0), "{t}");
     }
 
     /// A wheel turn zooms about the point under the pointer, which stays
