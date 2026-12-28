@@ -306,7 +306,10 @@ vanishes against `μ/r` is parabolic, and the apoapsis is taken as
 equation is solved by Newton iteration in both the elliptic (`E − e sin E =
 M`) and hyperbolic (`e sinh H − H = M`) forms. Scale lengths provided:
 
-* Hill radius `a(1−e)(m/3M)^{1/3}`,
+* Hill radius `a(1−e)(m/3M)^{1/3}`, that is `q (m/3M)^{1/3}` at the periapsis
+  `q`, the form (`hill_radius_at`) the reports use so that a hyperbolic or
+  radial orbit, whose `a` is negative or whose `e` is one, gets the radius
+  of its closest approach,
 * Laplace sphere of influence `a (m/M)^{2/5}`,
 * rigid Roche limit `R_p (2ρ_p/ρ_s)^{1/3}` and fluid limit `2.44 R_p (ρ_p/ρ_s)^{1/3}`,
 * hyperbolic periapsis `q = sqrt(a² + b²) − a` with `a = μ/v∞²`,

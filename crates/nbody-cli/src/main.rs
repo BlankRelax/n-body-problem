@@ -569,7 +569,7 @@ fn cmd_info(scenario: &str) -> Result<()> {
             }
             let mu = shell.sim.system.g * (primary.mass() + b.mass());
             let el = orbit::elements_from_state(mu, b.position - primary.position, b.velocity - primary.velocity);
-            let hill = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), b.mass(), primary.mass());
+            let hill = orbit::hill_radius_at(el.periapsis, b.mass(), primary.mass());
             let rr = orbit::roche_limit_rigid(primary.radius(), primary.mean_density(), b.mean_density());
             let rf = orbit::roche_limit_fluid(primary.radius(), primary.mean_density(), b.mean_density());
             let d = (b.position - primary.position).norm();

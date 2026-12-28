@@ -548,7 +548,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 187 unit tests and a doctest, among them:
+`cargo test --workspace` runs 190 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -579,7 +579,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   how `nbody info`, `show` and the body editor read the Pythagorean
   bodies, which start at rest. Thrown out at the escape speed it is
   parabolic, faster hyperbolic, and a near-parabolic ellipse keeps the
-  apoapsis `p/(1 − e)` gives.
+  apoapsis `p/(1 − e)` gives. The Hill radius those three report is
+  taken at the periapsis, `q (m/3M)^{1/3}`, which every conic has:
+  `a(1 − e)` for an ellipse, `|a|(e − 1)` for a hyperbola and zero for a
+  fall from rest, where they fed the formula `|a|` with `e` clamped to
+  0.999, a radius off by the factor `1000 (e − 1)` for a hyperbola (2.3
+  for the flyby preset's comet, on `e ≈ 1.002`; 2000 for one of `e = 3`)
+  and of 1.2 mm for the Pythagorean bodies, whose orbits go through the
+  primary.
 * **Solar System preset periods** match `a^{3/2}` for all eight planets.
 * **Lagrange points** are equilibria of the co-rotating frame for mass
   ratios from 1e-3 to 1:2; the collinear points' growth rates equal those

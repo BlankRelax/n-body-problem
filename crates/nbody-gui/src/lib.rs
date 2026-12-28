@@ -1550,7 +1550,7 @@ impl App {
                 if p.id() != b.id() {
                     let mu = self.sim.system.g * (p.mass() + b.mass());
                     let el = orbit::elements_from_state(mu, b.position - p.position, b.velocity - p.velocity);
-                    let hill = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), b.mass(), p.mass());
+                    let hill = orbit::hill_radius_at(el.periapsis, b.mass(), p.mass());
                     let roche = orbit::roche_limit_rigid(p.radius(), p.mean_density(), b.mean_density());
                     let txt = if el.is_bound() {
                         format!(
@@ -3748,6 +3748,40 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// The body editor's Hill radius is taken at the body's periapsis, as
+    /// `nbody info` and `show` take it, for every conic: the flyby preset's
+    /// comet, on a hyperbola about the Sun, read a radius from `|a|` with
+    /// `e` clamped to 0.999, which is off by the factor `1000 (e − 1)`: 2.3
+    /// for this comet, on `e ≈ 1.002`, and 2000 for a hyperbola of `e = 3`.
+    #[test]
+    fn body_editor_takes_the_hill_radius_at_the_periapsis() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("projectile-flyby").expect("preset"), "Comet flyby".into());
+        let spec = app.projectile_spec().expect("the comet");
+        let comet = app.sim.inject_projectile(&spec).expect("launched");
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let c = app.sim.system.get(comet).cloned().expect("the comet");
+        let mu = app.sim.system.g * (sun.mass() + c.mass());
+        let el = orbit::elements_from_state(mu, c.position - sun.position, c.velocity - sun.velocity);
+        assert!(!el.is_bound(), "{el:?}");
+        app.selected = Some(comet);
+        app.orbit_target = Some(sun.id());
+        let ctx = egui::Context::default();
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            }));
+        }
+        let t = texts(&out.expect("two frames")).join("\n");
+        let hill = orbit::hill_radius_at(el.periapsis, c.mass(), sun.mass());
+        let expected = format!("Hill radius {}", app.fmt_len(hill));
+        assert!(t.contains(&expected), "{expected:?} not in {t:?}");
+        let clamped = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), c.mass(), sun.mass());
+        assert!(!t.contains(&format!("Hill radius {}", app.fmt_len(clamped))), "{t:?}");
+        assert!(t.contains("relative to Sun: unbound:"), "{t:?}");
     }
 
     /// The rectangle of the first text drawn that reads `label`, to click on.

@@ -303,7 +303,18 @@ pub fn semi_major_axis_for_period(mu: f64, period: f64) -> f64 {
 /// Hill radius of a secondary of mass `m` on an orbit `(a, e)` about `big_m`,
 /// evaluated at periapsis: `a(1 − e) (m / 3M)^{1/3}`.
 pub fn hill_radius(a: f64, e: f64, m: f64, big_m: f64) -> f64 {
-    a * (1.0 - e) * (m / (3.0 * big_m)).cbrt()
+    hill_radius_at(a * (1.0 - e), m, big_m)
+}
+
+/// Hill radius of a secondary of mass `m` at a distance `r` from a primary
+/// of mass `big_m`: `r (m / 3M)^{1/3}`. With `r` the periapsis it is what
+/// [`hill_radius`] gives for an ellipse, and it is the form to use for the
+/// elements of any body: a hyperbolic pass has `a < 0` and `e > 1`, and a
+/// radial fall `e = 1`, so `|a|` with `e` clamped below one, which the
+/// reports once fed [`hill_radius`], is no Hill radius at all, while the
+/// periapsis of [`OrbitalElements`] is defined for every conic.
+pub fn hill_radius_at(r: f64, m: f64, big_m: f64) -> f64 {
+    r * (m / (3.0 * big_m)).cbrt()
 }
 
 /// Laplace sphere of influence `a (m/M)^{2/5}`.
@@ -718,6 +729,40 @@ mod tests {
         assert!((pts[0] - r).norm() < 1e-9);
         assert_relative_eq!(pts[49].norm(), 20.0, max_relative = 1e-6);
         assert!(conic_points(mu, Vec3::X, Vec3::X, 10, 10.0).is_empty(), "radial orbit has no conic");
+    }
+
+    /// The Hill radius of a body is taken at its periapsis, which every
+    /// conic has: for an ellipse that is `a(1 − e)`, for a hyperbola the
+    /// `q = |a|(e − 1)` of the pass, for a radial fall zero (it goes
+    /// through the primary). `nbody info`, `show` and the body editor fed
+    /// `hill_radius` the elements with `|a|` and `e` clamped to 0.999, a
+    /// radius off by the factor `1000 (e − 1)` for a hyperbola (2000 times
+    /// too small at `e = 3`) and of `0.001 a` for a fall from rest.
+    #[test]
+    fn hill_radius_is_taken_at_the_periapsis_of_every_conic() {
+        let (mu, m, big_m): (f64, f64, f64) = (1.0, 1e-3, 1.0);
+        let factor = (m / (3.0 * big_m)).cbrt();
+        let ellipse = elements_from_state(mu, Vec3::new(1.5, 0.0, 0.0), Vec3::new(0.0, 0.6, 0.0));
+        assert_eq!(ellipse.kind, OrbitKind::Elliptic);
+        let a = ellipse.elements.a;
+        let e = ellipse.elements.e;
+        assert_relative_eq!(hill_radius_at(ellipse.periapsis, m, big_m), hill_radius(a, e, m, big_m), max_relative = 1e-12);
+        assert_relative_eq!(hill_radius(a, e, m, big_m), a * (1.0 - e) * factor, max_relative = 1e-12);
+        // A hyperbola with e = 3 and q = 1: a = −0.5.
+        let hyperbola = elements_from_state(mu, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0));
+        assert_eq!(hyperbola.kind, OrbitKind::Hyperbolic);
+        assert_relative_eq!(hyperbola.elements.e, 3.0, max_relative = 1e-12);
+        assert_relative_eq!(hyperbola.periapsis, 1.0, max_relative = 1e-12);
+        let hill = hill_radius_at(hyperbola.periapsis, m, big_m);
+        assert_relative_eq!(hill, factor, max_relative = 1e-12);
+        // The signed elements agree; the clamped ones gave q/2000.
+        assert_relative_eq!(hill_radius(hyperbola.elements.a, hyperbola.elements.e, m, big_m), hill, max_relative = 1e-12);
+        let clamped = hill_radius(hyperbola.elements.a.abs(), hyperbola.elements.e.min(0.999), m, big_m);
+        assert!(clamped < hill / 1000.0, "{clamped} against {hill}");
+        // Released from rest: the periapsis is the primary itself.
+        let radial = elements_from_state(mu, Vec3::new(0.0, 2.0, 0.0), Vec3::ZERO);
+        assert_eq!((radial.kind, radial.periapsis), (OrbitKind::Elliptic, 0.0));
+        assert_eq!(hill_radius_at(radial.periapsis, m, big_m), 0.0);
     }
 
     #[test]
