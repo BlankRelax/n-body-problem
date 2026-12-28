@@ -549,7 +549,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 192 unit tests and a doctest, among them:
+`cargo test --workspace` runs 195 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -738,9 +738,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
   which, `elements` with a name no body has is an error naming it rather
-  than a report of no bodies, and a body whose name holds a comma or a
+  than a report of no bodies, a body whose name holds a comma or a
   quote takes one column of the trajectory CSV `nbody run --output`
-  writes, quoted as RFC 4180 has it, where it split its row into nine.
+  writes, quoted as RFC 4180 has it, where it split its row into nine,
+  and `remove` of a launched projectile takes its tracker with it, so
+  `outcome` does not report the flight of a body that is gone, as it
+  did ("in flight (approaching)" until the next step, "undetermined"
+  from then on, over the figures of its last step).
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's. A lone
   body has no potential and so no virial ratio, which `status`, `nbody
@@ -838,4 +842,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   full where there is room for it, shortened where there is room for
   that and left out on a canvas narrower still, where the full line ran
   under the bar on a 1000-point window with both panels open and off the
-  left edge of a phone's.
+  left edge of a phone's, and a projectile deleted with the Delete key or
+  the editor's button takes its tracker with it, as "Clear all" takes
+  them all, where the projectile panel went on reporting the flight of a
+  body that was gone, approaching and then undetermined.

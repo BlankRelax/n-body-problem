@@ -411,8 +411,10 @@ impl Shell {
             "remove" | "rm" => {
                 let name = args.first().ok_or_else(|| anyhow!("remove <name>"))?;
                 let id = self.body_id(name)?;
-                self.sim.system.remove(id);
-                self.sim.reset_baseline();
+                // With any tracker that followed it as a projectile (see
+                // Simulation::remove_body): `outcome` would otherwise report
+                // the flight of a body that is gone.
+                self.sim.remove_body(id);
                 println!("removed {name}");
                 self.repick_dt();
             }
@@ -1257,6 +1259,27 @@ mod tests {
         let m3 = sh.sim.system.find("m3").unwrap();
         let detail = report::body_detail(&sh.sim.system, m3, &sh.units);
         assert!(detail.contains("Hill radius   0 m\n"), "{detail}");
+    }
+
+    /// `remove` of a launched projectile takes its tracker with it: `outcome`
+    /// went on reporting the flight of a body that was gone, "in flight
+    /// (approaching)" until the next step and "undetermined" from then on,
+    /// beside the closest approach and energy of its last step. Removing
+    /// another body leaves the tracker in place.
+    #[test]
+    fn removing_a_projectile_drops_its_tracker() {
+        let mut sh = shell("projectile-capture");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("step 3").unwrap());
+        assert_eq!(sh.sim.trackers.len(), 1);
+        assert!(sh.execute("remove Rogue").unwrap());
+        assert!(sh.sim.system.find("Rogue").is_none());
+        assert!(sh.sim.trackers.is_empty());
+        assert_eq!(sh.execute("outcome").unwrap_err().to_string(), "no projectile launched yet");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("remove Jupiter").unwrap());
+        assert_eq!((sh.sim.system.len(), sh.sim.trackers.len()), (2, 1));
+        assert!(sh.execute("outcome").unwrap());
     }
 
     /// `elements` with a name that is no body's printed "no bodies", of a

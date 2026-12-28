@@ -225,6 +225,23 @@ impl Simulation {
         self.conservation = ConservationTracker::new(&self.system);
     }
 
+    /// Take a body out of the system, and with it any tracker that
+    /// followed it as a projectile, then take the baseline afresh as after
+    /// any edit. A projectile deleted by hand has no outcome left to
+    /// report: its tracker, left behind, went on reporting the flight as
+    /// it stood until the next step and "undetermined" from then on, with
+    /// the closest approach and energy of its last step beneath, in the
+    /// shell's `outcome` and the GUI's projectile panel. A merged
+    /// projectile's tracker, which reports the merger, is not touched by
+    /// the removal of the body that swallowed it. `None`, and nothing
+    /// changed, when no body has the id.
+    pub fn remove_body(&mut self, id: BodyId) -> Option<crate::body::Body> {
+        let body = self.system.remove(id)?;
+        self.trackers.retain(|t| t.id != id);
+        self.reset_baseline();
+        Some(body)
+    }
+
     fn sync_state(&mut self) {
         let key = (self.system.generation(), self.system.g, self.system.softening);
         if self.synced != Some(key) || self.state.len() != self.system.len() {
@@ -872,6 +889,34 @@ mod tests {
         assert_eq!(sim.system.len(), 4);
         let pairs: Vec<_> = sim.collisions.iter().map(|e| (e.a_name.as_str(), e.b_name.as_str())).collect();
         assert_eq!(pairs, [("A", "B"), ("C", "D")]);
+    }
+
+    /// A body taken out by `remove_body` takes any tracker that followed
+    /// it as a projectile, so no report speaks of a flight that is over;
+    /// the baseline is taken afresh, a body no tracker follows leaves the
+    /// trackers alone, and an id no body has changes nothing.
+    #[test]
+    fn removing_a_body_drops_the_tracker_that_followed_it() {
+        let built = crate::presets::preset("projectile-capture").unwrap().build().unwrap();
+        let spec = built.projectile.clone().unwrap();
+        let mut sim = built.into_simulation();
+        let rogue = sim.inject_projectile(&spec).unwrap();
+        for _ in 0..3 {
+            sim.step();
+        }
+        assert!(matches!(sim.projectile_outcome(), Some(Outcome::InFlight { .. })));
+        let jupiter = sim.system.id_of("Jupiter").unwrap();
+        assert_eq!(sim.remove_body(jupiter).map(|b| b.name), Some("Jupiter".to_string()));
+        assert_eq!((sim.system.len(), sim.trackers.len()), (2, 1), "Jupiter went, the tracker stayed");
+        let generation = sim.system.generation();
+        assert!(sim.remove_body(BodyId(u64::MAX)).is_none());
+        assert_eq!((sim.system.len(), sim.trackers.len(), sim.system.generation()), (2, 1, generation));
+        let removed = sim.remove_body(rogue).unwrap();
+        assert_eq!((removed.id(), removed.name.as_str()), (rogue, "Rogue"));
+        assert!(sim.system.get(rogue).is_none() && sim.trackers.is_empty() && sim.projectile_outcome().is_none());
+        assert_eq!(sim.energy_error(), 0.0, "the baseline is the system as it stands");
+        sim.step();
+        assert_eq!(sim.system.len(), 1);
     }
 
     #[test]

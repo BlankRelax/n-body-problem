@@ -1538,9 +1538,7 @@ impl App {
                 self.follow = if following { None } else { Some(id) };
             }
             if ui.button("Delete").clicked() {
-                self.sim.system.remove(id);
-                self.selected = None;
-                changed = true;
+                self.delete_body(id);
             }
         });
         if let Some((p, s)) = self.lagrange_pair().map(|(p, s)| (p.id(), s.id())) {
@@ -1703,11 +1701,26 @@ impl App {
         }
     }
 
+    /// Delete a body, as the Delete key and the editor's button do: its
+    /// trail and the selection go with it, and so does any tracker that
+    /// followed it as a projectile (see `Simulation::remove_body`), or the
+    /// projectile panel would go on reporting the flight of a body that is
+    /// gone, "approaching" until the next step and "undetermined" from
+    /// then on, with the figures of its last step beneath.
+    fn delete_body(&mut self, id: BodyId) {
+        self.sim.remove_body(id);
+        self.trails.remove(&id);
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+    }
+
     /// Empty the system and forget everything that pointed into it: the
-    /// selection and trails, the orbit targets of the editor and of "Add a
-    /// body", and a launch point chosen on the view.
+    /// selection and trails, the projectile trackers, the orbit targets of
+    /// the editor and of "Add a body", and a launch point chosen on the view.
     fn clear_all(&mut self) {
         self.sim.system.clear();
+        self.sim.trackers.clear();
         self.trails.clear();
         self.selected = None;
         self.new_around = None;
@@ -2609,9 +2622,8 @@ impl eframe::App for App {
             self.fit_view();
         }
         if delete && !typing {
-            if let Some(id) = self.selected.take() {
-                self.sim.system.remove(id);
-                self.sim.reset_baseline();
+            if let Some(id) = self.selected {
+                self.delete_body(id);
             }
         }
         if f11 {
@@ -3686,6 +3698,62 @@ mod tests {
         assert_eq!(hint_of(&drawn(&mut app, 1200.0)).map(|(t, _)| t), Some(AIM_HINT.to_string()));
         assert_eq!(hint_of(&drawn(&mut app, 460.0)).map(|(t, _)| t), Some(AIM_HINT_SHORT.to_string()));
         assert_eq!(hint_of(&drawn(&mut app, 300.0)), None);
+    }
+
+    /// A projectile deleted by hand, with the Delete key or the editor's
+    /// button, takes its tracker with it, and "Clear all" forgets them all:
+    /// the projectile panel went on reporting the flight of a body that was
+    /// gone, "approaching" until the next step and "undetermined" from then
+    /// on, with the closest approach and energy of its last step beneath.
+    #[test]
+    fn deleting_a_projectile_drops_its_tracker() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("projectile-capture").expect("preset"), "Rogue planet".into());
+        let spec = app.projectile_spec().expect("the rogue planet");
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out).join("\n")
+        };
+        // The Delete key's way.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched");
+        app.advance_frame(1.0 / 60.0);
+        assert!(panel(&mut app).contains("Rogue: approaching"));
+        app.selected = Some(rogue);
+        app.delete_body(rogue);
+        assert!(app.sim.system.get(rogue).is_none() && app.sim.trackers.is_empty() && app.selected.is_none());
+        assert!(!app.trails.contains_key(&rogue));
+        let shown = panel(&mut app);
+        assert!(!shown.contains("Rogue:") && !shown.contains("undetermined"), "{shown}");
+        // The editor's Delete button.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched again");
+        app.selected = Some(rogue);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1000.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            })
+        };
+        frame(&mut app, vec![]);
+        let out = frame(&mut app, vec![]);
+        let at = text_rect(&out, "Delete").expect("the Delete button").center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(&mut app, vec![button(false)]);
+        assert!(app.sim.system.get(rogue).is_none() && app.sim.trackers.is_empty(), "{:?}", app.sim.trackers.len());
+        assert!(!panel(&mut app).contains("Rogue:"));
+        // Deleting another body leaves the tracker; Clear all takes them all.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched once more");
+        let jupiter = app.sim.system.find("Jupiter").map(|b| b.id()).expect("Jupiter");
+        app.delete_body(jupiter);
+        assert_eq!((app.sim.system.get(rogue).is_some(), app.sim.trackers.len()), (true, 1));
+        app.clear_all();
+        assert!(app.sim.trackers.is_empty());
+        assert!(!panel(&mut app).contains("Rogue:"));
     }
 
     /// The loaded scenario's description is on show under the top bar, and
