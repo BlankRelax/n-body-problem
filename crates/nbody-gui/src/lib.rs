@@ -192,6 +192,20 @@ const SCALE_MAX: f64 = 1e12;
 /// A row of three component drags needs about this much room, in points;
 /// a narrower panel stacks them.
 const VEC3_ROW_WIDTH: f32 = 200.0;
+/// What the pointer and the keys do on the canvas, drawn in its bottom
+/// right corner to the right of the scale bar: in full where the canvas
+/// has room for it beside the bar, in short where it has room for that,
+/// and not at all on one narrower still (a phone's, where none of it
+/// applies). The full line is some 440 points wide and ran under the bar
+/// on any canvas under 600 points, a 1000-point window with both side
+/// panels open, and off the left edge of a phone's.
+const CANVAS_HINT: &str = "drag: pan · scroll: zoom · right-drag: tilt · click: select · space: run/pause · F: fit · F11: full screen";
+const CANVAS_HINT_SHORT: &str = "drag: pan · scroll: zoom · click: select · space: run/pause";
+/// The same in aim mode.
+const AIM_HINT: &str = "aim mode · click: place the launch point · drag: aim and fire · shift-drag: pan · scroll: zoom · Esc: clear";
+const AIM_HINT_SHORT: &str = "aim mode · click: place · drag: aim and fire · Esc: clear";
+/// Clear space kept between the scale bar and the hint, in points.
+const HINT_GAP: f32 = 24.0;
 /// Wall-clock time the steps of one frame may take, seconds. The speed
 /// slider can ask for far more than a frame can do (its top, 1e5 time units
 /// a second, is a hundred thousand steps a frame for a fixed-step cluster
@@ -2547,18 +2561,16 @@ impl App {
                 TEAL,
             );
         }
-        let hint = if aiming {
-            "aim mode · click: place the launch point · drag: aim and fire · shift-drag: pan · scroll: zoom · Esc: clear"
-        } else {
-            "drag: pan · scroll: zoom · right-drag: tilt · click: select · space: run/pause · F: fit · F11: full screen"
-        };
-        painter.text(
-            Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0),
-            Align2::RIGHT_BOTTOM,
-            hint,
-            FontId::proportional(11.0),
-            Color32::from_gray(90),
-        );
+        // The hint, as much of it as the room to the right of the scale
+        // bar takes (see CANVAS_HINT), measured rather than assumed.
+        let hints = if aiming { [AIM_HINT, AIM_HINT_SHORT] } else { [CANVAS_HINT, CANVAS_HINT_SHORT] };
+        let room = rect.right() - 10.0 - (p0.x + px + HINT_GAP);
+        let (font, grey) = (FontId::proportional(11.0), Color32::from_gray(90));
+        if let Some(galley) =
+            hints.into_iter().map(|h| painter.layout_no_wrap(h.to_owned(), font.clone(), grey)).find(|g| g.size().x <= room)
+        {
+            painter.galley(Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0) - galley.size(), galley, grey);
+        }
         if self.sim.system.is_empty() {
             painter.text(
                 rect.center(),
@@ -3637,6 +3649,43 @@ mod tests {
         let texts = drawn(&mut app, 1920.0);
         assert_eq!(top_of(&texts, "⚠ the clock"), top_of(&texts, "t = "), "one line where there is room: {texts:?}");
         assert!(texts.iter().all(|(_, r)| r.right() <= 1920.0));
+    }
+
+    /// The canvas hint keeps to the right of the scale bar: in full where
+    /// there is room for it, shortened where there is room for that, and
+    /// left out on a canvas narrower still. Some 440 points wide, the full
+    /// line ran under the bar on any canvas under 600 points (a 1000-point
+    /// window with both side panels open) and off the left edge of a
+    /// phone's; the choice is measured, so it follows the fonts.
+    #[test]
+    fn the_canvas_hint_keeps_clear_of_the_scale_bar() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 700.0));
+            let out = ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+            text_rects(&out)
+        };
+        let hint_of =
+            |texts: &[(String, Rect)]| texts.iter().find(|(t, _)| t.starts_with("drag: pan") || t.starts_with("aim mode")).cloned();
+        let unit = format!(" {}", app.unit_spec.length);
+        for (width, expected) in [(1200.0, Some(CANVAS_HINT)), (460.0, Some(CANVAS_HINT_SHORT)), (300.0, None)] {
+            let texts = drawn(&mut app, width);
+            let hint = hint_of(&texts);
+            assert_eq!(hint.as_ref().map(|(t, _)| t.as_str()), expected, "{width}: {texts:?}");
+            let (_, bar) = texts.iter().find(|(t, _)| t.ends_with(&unit)).unwrap_or_else(|| panic!("{width}: no scale bar in {texts:?}"));
+            if let Some((_, r)) = hint {
+                assert!(r.left() >= 0.0 && r.right() <= width, "{width}: the hint spans {}..{}", r.left(), r.right());
+                // The bar starts under its label's left edge and is at most 120 points long.
+                assert!(r.left() >= bar.left() + 120.0 + HINT_GAP, "{width}: the hint starts at {} by a bar from {}", r.left(), bar.left());
+            }
+        }
+        app.aim_mode = true;
+        assert_eq!(hint_of(&drawn(&mut app, 1200.0)).map(|(t, _)| t), Some(AIM_HINT.to_string()));
+        assert_eq!(hint_of(&drawn(&mut app, 460.0)).map(|(t, _)| t), Some(AIM_HINT_SHORT.to_string()));
+        assert_eq!(hint_of(&drawn(&mut app, 300.0)), None);
     }
 
     /// The loaded scenario's description is on show under the top bar, and

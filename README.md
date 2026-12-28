@@ -549,7 +549,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 191 unit tests and a doctest, among them:
+`cargo test --workspace` runs 192 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -833,4 +833,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   canvas, and the bottom panel's diagnostics flow onto a second line on
   a window too narrow for them, where the row ran to 1458 points with
   the warning that the clock falls behind, its last item, which a
-  1366-point screen clipped away in full.
+  1366-point screen clipped away in full, and the canvas's hint of what
+  the pointer and the keys do keeps to the right of the scale bar, in
+  full where there is room for it, shortened where there is room for
+  that and left out on a canvas narrower still, where the full line ran
+  under the bar on a 1000-point window with both panels open and off the
+  left edge of a phone's.
