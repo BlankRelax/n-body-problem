@@ -192,6 +192,20 @@ const SCALE_MAX: f64 = 1e12;
 /// A row of three component drags needs about this much room, in points;
 /// a narrower panel stacks them.
 const VEC3_ROW_WIDTH: f32 = 200.0;
+/// What the pointer and the keys do on the canvas, drawn in its bottom
+/// right corner to the right of the scale bar: in full where the canvas
+/// has room for it beside the bar, in short where it has room for that,
+/// and not at all on one narrower still (a phone's, where none of it
+/// applies). The full line is some 440 points wide and ran under the bar
+/// on any canvas under 600 points, a 1000-point window with both side
+/// panels open, and off the left edge of a phone's.
+const CANVAS_HINT: &str = "drag: pan · scroll: zoom · right-drag: tilt · click: select · space: run/pause · F: fit · F11: full screen";
+const CANVAS_HINT_SHORT: &str = "drag: pan · scroll: zoom · click: select · space: run/pause";
+/// The same in aim mode.
+const AIM_HINT: &str = "aim mode · click: place the launch point · drag: aim and fire · shift-drag: pan · scroll: zoom · Esc: clear";
+const AIM_HINT_SHORT: &str = "aim mode · click: place · drag: aim and fire · Esc: clear";
+/// Clear space kept between the scale bar and the hint, in points.
+const HINT_GAP: f32 = 24.0;
 /// Wall-clock time the steps of one frame may take, seconds. The speed
 /// slider can ask for far more than a frame can do (its top, 1e5 time units
 /// a second, is a hundred thousand steps a frame for a fixed-step cluster
@@ -1524,9 +1538,7 @@ impl App {
                 self.follow = if following { None } else { Some(id) };
             }
             if ui.button("Delete").clicked() {
-                self.sim.system.remove(id);
-                self.selected = None;
-                changed = true;
+                self.delete_body(id);
             }
         });
         if let Some((p, s)) = self.lagrange_pair().map(|(p, s)| (p.id(), s.id())) {
@@ -1550,7 +1562,7 @@ impl App {
                 if p.id() != b.id() {
                     let mu = self.sim.system.g * (p.mass() + b.mass());
                     let el = orbit::elements_from_state(mu, b.position - p.position, b.velocity - p.velocity);
-                    let hill = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), b.mass(), p.mass());
+                    let hill = orbit::hill_radius_at(el.periapsis, b.mass(), p.mass());
                     let roche = orbit::roche_limit_rigid(p.radius(), p.mean_density(), b.mean_density());
                     let txt = if el.is_bound() {
                         format!(
@@ -1689,11 +1701,26 @@ impl App {
         }
     }
 
+    /// Delete a body, as the Delete key and the editor's button do: its
+    /// trail and the selection go with it, and so does any tracker that
+    /// followed it as a projectile (see `Simulation::remove_body`), or the
+    /// projectile panel would go on reporting the flight of a body that is
+    /// gone, "approaching" until the next step and "undetermined" from
+    /// then on, with the figures of its last step beneath.
+    fn delete_body(&mut self, id: BodyId) {
+        self.sim.remove_body(id);
+        self.trails.remove(&id);
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+    }
+
     /// Empty the system and forget everything that pointed into it: the
-    /// selection and trails, the orbit targets of the editor and of "Add a
-    /// body", and a launch point chosen on the view.
+    /// selection and trails, the projectile trackers, the orbit targets of
+    /// the editor and of "Add a body", and a launch point chosen on the view.
     fn clear_all(&mut self) {
         self.sim.system.clear();
+        self.sim.trackers.clear();
         self.trails.clear();
         self.selected = None;
         self.new_around = None;
@@ -2114,17 +2141,23 @@ impl App {
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
         let d = self.diagnostics();
         let e = self.sim.conservation.energy_error(&d);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("t = {}", self.fmt_time(d.time))).strong());
+        // The row flows onto further lines where the window is too narrow
+        // for it, each item moved whole rather than broken inside a number:
+        // on one line it ran to some 1460 points with the lag warning, its
+        // last item, which a 1366-point screen clipped away in full, and
+        // under 974 points the drifts went with it.
+        ui.horizontal_wrapped(|ui| {
+            let item = |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+            item(ui, egui::RichText::new(format!("t = {}", self.fmt_time(d.time))).strong());
             ui.separator();
-            ui.label(format!("{} bodies, {} steps, {} force evals", d.bodies, self.sim.steps, self.sim.force_evaluations));
+            item(ui, format!("{} bodies, {} steps, {} force evals", d.bodies, self.sim.steps, self.sim.force_evaluations).into());
             ui.separator();
-            ui.label(format!("last dt = {}", self.fmt_time(self.sim.last_dt)));
+            item(ui, format!("last dt = {}", self.fmt_time(self.sim.last_dt)).into());
             ui.separator();
             // Undefined without a potential (one body, or none), so a dash
             // rather than NaN: the giant impact starts with the proto-Earth alone.
             let virial = if d.virial_ratio.is_finite() { format!("{:.3}", d.virial_ratio) } else { "-".into() };
-            ui.label(format!("E = {:+.4e} J, 2K/|U| = {virial}", d.total));
+            item(ui, format!("E = {:+.4e} J, 2K/|U| = {virial}", d.total).into());
             ui.separator();
             let colour = if e.abs() < 1e-6 {
                 Color32::from_rgb(90, 220, 120)
@@ -2133,26 +2166,39 @@ impl App {
             } else {
                 Color32::from_rgb(230, 80, 80)
             };
-            ui.label(egui::RichText::new(format!("ΔE/E = {e:+.2e} (max {:.1e})", self.sim.conservation.max_energy_error)).color(colour));
-            ui.label(format!(
-                "Δp = {:.1e}, ΔL = {:.1e}",
-                self.sim.conservation.momentum_error(&d),
-                self.sim.conservation.angular_momentum_error(&d)
-            ));
+            item(ui, egui::RichText::new(format!("ΔE/E = {e:+.2e} (max {:.1e})", self.sim.conservation.max_energy_error)).color(colour));
+            item(
+                ui,
+                format!(
+                    "Δp = {:.1e}, ΔL = {:.1e}",
+                    self.sim.conservation.momentum_error(&d),
+                    self.sim.conservation.angular_momentum_error(&d)
+                )
+                .into(),
+            );
             if self.lagging {
                 let why = if self.steps_last_frame >= self.max_steps_per_frame {
                     format!("capped at {} steps a frame", self.max_steps_per_frame)
                 } else {
                     format!("{} steps a frame is all {} ms allows", self.steps_last_frame, (FRAME_STEP_BUDGET * 1e3).round())
                 };
-                ui.label(
-                    egui::RichText::new(format!("⚠ the clock falls behind: {why}; lower the speed or raise dt"))
-                        .color(Color32::from_rgb(240, 170, 60)),
-                );
+                let text = format!("⚠ the clock falls behind: {why}; lower the speed or raise dt");
+                // A sentence, so it may flow over the lines of a panel too
+                // narrow to hold it on one (a phone's); a wider panel gets
+                // it whole on a line of its own, as the items above.
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let width = ui.fonts(|f| f.layout_no_wrap(text.clone(), font, Color32::PLACEHOLDER).size().x);
+                let mode = if width <= ui.max_rect().width() { egui::TextWrapMode::Extend } else { egui::TextWrapMode::Wrap };
+                ui.add(egui::Label::new(egui::RichText::new(text).color(Color32::from_rgb(240, 170, 60))).wrap_mode(mode));
             }
         });
         ui.horizontal(|ui| {
-            let (rect, painter) = ui.allocate_painter(Vec2::new(300.0, 46.0), Sense::hover());
+            // The sparkline takes 300 points where the panel has room and
+            // two fifths of it where it has not, so that the event log
+            // beside it keeps a readable width on a phone, where it was
+            // left some 60 points and broke every line into a word a line.
+            let width = (0.4 * ui.available_width()).clamp(120.0, 300.0);
+            let (rect, painter) = ui.allocate_painter(Vec2::new(width, 46.0), Sense::hover());
             let rect = rect.rect;
             painter.rect_filled(rect, 3.0f32, Color32::from_rgb(25, 25, 30));
             if self.energy_history.len() > 1 {
@@ -2533,18 +2579,16 @@ impl App {
                 TEAL,
             );
         }
-        let hint = if aiming {
-            "aim mode · click: place the launch point · drag: aim and fire · shift-drag: pan · scroll: zoom · Esc: clear"
-        } else {
-            "drag: pan · scroll: zoom · right-drag: tilt · click: select · space: run/pause · F: fit · F11: full screen"
-        };
-        painter.text(
-            Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0),
-            Align2::RIGHT_BOTTOM,
-            hint,
-            FontId::proportional(11.0),
-            Color32::from_gray(90),
-        );
+        // The hint, as much of it as the room to the right of the scale
+        // bar takes (see CANVAS_HINT), measured rather than assumed.
+        let hints = if aiming { [AIM_HINT, AIM_HINT_SHORT] } else { [CANVAS_HINT, CANVAS_HINT_SHORT] };
+        let room = rect.right() - 10.0 - (p0.x + px + HINT_GAP);
+        let (font, grey) = (FontId::proportional(11.0), Color32::from_gray(90));
+        if let Some(galley) =
+            hints.into_iter().map(|h| painter.layout_no_wrap(h.to_owned(), font.clone(), grey)).find(|g| g.size().x <= room)
+        {
+            painter.galley(Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0) - galley.size(), galley, grey);
+        }
         if self.sim.system.is_empty() {
             painter.text(
                 rect.center(),
@@ -2583,9 +2627,8 @@ impl eframe::App for App {
             self.fit_view();
         }
         if delete && !typing {
-            if let Some(id) = self.selected.take() {
-                self.sim.system.remove(id);
-                self.sim.reset_baseline();
+            if let Some(id) = self.selected {
+                self.delete_body(id);
             }
         }
         if f11 {
@@ -3560,6 +3603,200 @@ mod tests {
         found
     }
 
+    /// Every text a frame's shapes draw, with the rectangle it is drawn in.
+    fn text_rects(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => into.push((t.galley.text().to_string(), Rect::from_min_size(t.pos, t.galley.size()))),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for s in &out.shapes {
+            walk(&s.shape, &mut found);
+        }
+        found
+    }
+
+    /// The bottom panel's diagnostics flow onto a second line where the
+    /// window is too narrow for them, instead of running off its right
+    /// edge: on one line the row reached 1458 points with the warning that
+    /// the clock falls behind, its last item, which a laptop's 1366-point
+    /// screen clipped away in full, and under 974 points the momentum and
+    /// angular-momentum drifts went with it. Where there is room the row
+    /// is one line, as before.
+    #[test]
+    fn the_bottom_panel_wraps_its_diagnostics_on_a_narrow_screen() {
+        let mut app = App::new();
+        app.advance_frame(1.0 / 60.0);
+        app.lagging = true;
+        app.steps_last_frame = 7;
+        let ctx = egui::Context::default();
+        // A bottom panel is one widget tall until it has measured its
+        // content once; the second frame shows it all.
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0));
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            text_rects(&out.expect("two frames"))
+        };
+        let top_of = |texts: &[(String, Rect)], start: &str| {
+            texts.iter().find(|(t, _)| t.starts_with(start)).unwrap_or_else(|| panic!("no {start:?} in {texts:?}")).1.top()
+        };
+        // The items up to the drifts take 974 points: on a narrower panel
+        // the drifts, an item of their own, move whole to a later line; on
+        // a wider one only the warning does, whole where the panel can hold
+        // it on one line, flowing on from the drifts on a phone's.
+        for (width, drifts_move) in [(375.0, true), (800.0, true), (1000.0, false), (1366.0, false)] {
+            let texts = drawn(&mut app, width);
+            for (t, r) in &texts {
+                assert!(r.left() >= 0.0 && r.right() <= width, "{width}: {t:?} spans {}..{}", r.left(), r.right());
+            }
+            assert!(texts.iter().any(|(t, _)| t.contains("the clock falls behind")), "{width}: {texts:?}");
+            assert_eq!(top_of(&texts, "Δp = ") > top_of(&texts, "t = "), drifts_move, "{width}: where the drifts sit");
+            if width > 600.0 {
+                assert!(top_of(&texts, "⚠ the clock") > top_of(&texts, "Δp = "), "{width}: the warning is on a later line");
+            }
+        }
+        let texts = drawn(&mut app, 1920.0);
+        assert_eq!(top_of(&texts, "⚠ the clock"), top_of(&texts, "t = "), "one line where there is room: {texts:?}");
+        assert!(texts.iter().all(|(_, r)| r.right() <= 1920.0));
+    }
+
+    /// The canvas hint keeps to the right of the scale bar: in full where
+    /// there is room for it, shortened where there is room for that, and
+    /// left out on a canvas narrower still. Some 440 points wide, the full
+    /// line ran under the bar on any canvas under 600 points (a 1000-point
+    /// window with both side panels open) and off the left edge of a
+    /// phone's; the choice is measured, so it follows the fonts.
+    #[test]
+    fn the_canvas_hint_keeps_clear_of_the_scale_bar() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 700.0));
+            let out = ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| app.canvas(ui));
+            });
+            text_rects(&out)
+        };
+        let hint_of =
+            |texts: &[(String, Rect)]| texts.iter().find(|(t, _)| t.starts_with("drag: pan") || t.starts_with("aim mode")).cloned();
+        let unit = format!(" {}", app.unit_spec.length);
+        for (width, expected) in [(1200.0, Some(CANVAS_HINT)), (460.0, Some(CANVAS_HINT_SHORT)), (300.0, None)] {
+            let texts = drawn(&mut app, width);
+            let hint = hint_of(&texts);
+            assert_eq!(hint.as_ref().map(|(t, _)| t.as_str()), expected, "{width}: {texts:?}");
+            let (_, bar) = texts.iter().find(|(t, _)| t.ends_with(&unit)).unwrap_or_else(|| panic!("{width}: no scale bar in {texts:?}"));
+            if let Some((_, r)) = hint {
+                assert!(r.left() >= 0.0 && r.right() <= width, "{width}: the hint spans {}..{}", r.left(), r.right());
+                // The bar starts under its label's left edge and is at most 120 points long.
+                assert!(r.left() >= bar.left() + 120.0 + HINT_GAP, "{width}: the hint starts at {} by a bar from {}", r.left(), bar.left());
+            }
+        }
+        app.aim_mode = true;
+        assert_eq!(hint_of(&drawn(&mut app, 1200.0)).map(|(t, _)| t), Some(AIM_HINT.to_string()));
+        assert_eq!(hint_of(&drawn(&mut app, 460.0)).map(|(t, _)| t), Some(AIM_HINT_SHORT.to_string()));
+        assert_eq!(hint_of(&drawn(&mut app, 300.0)), None);
+    }
+
+    /// A projectile deleted by hand, with the Delete key or the editor's
+    /// button, takes its tracker with it, and "Clear all" forgets them all:
+    /// the projectile panel went on reporting the flight of a body that was
+    /// gone, "approaching" until the next step and "undetermined" from then
+    /// on, with the closest approach and energy of its last step beneath.
+    #[test]
+    fn deleting_a_projectile_drops_its_tracker() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("projectile-capture").expect("preset"), "Rogue planet".into());
+        let spec = app.projectile_spec().expect("the rogue planet");
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out).join("\n")
+        };
+        // The Delete key's way.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched");
+        app.advance_frame(1.0 / 60.0);
+        assert!(panel(&mut app).contains("Rogue: approaching"));
+        app.selected = Some(rogue);
+        app.delete_body(rogue);
+        assert!(app.sim.system.get(rogue).is_none() && app.sim.trackers.is_empty() && app.selected.is_none());
+        assert!(!app.trails.contains_key(&rogue));
+        let shown = panel(&mut app);
+        assert!(!shown.contains("Rogue:") && !shown.contains("undetermined"), "{shown}");
+        // The editor's Delete button.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched again");
+        app.selected = Some(rogue);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 1000.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            })
+        };
+        frame(&mut app, vec![]);
+        let out = frame(&mut app, vec![]);
+        let at = text_rect(&out, "Delete").expect("the Delete button").center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, vec![egui::Event::PointerMoved(at), button(true)]);
+        frame(&mut app, vec![button(false)]);
+        assert!(app.sim.system.get(rogue).is_none() && app.sim.trackers.is_empty(), "{:?}", app.sim.trackers.len());
+        assert!(!panel(&mut app).contains("Rogue:"));
+        // Deleting another body leaves the tracker; Clear all takes them all.
+        let rogue = app.sim.inject_projectile(&spec).expect("launched once more");
+        let jupiter = app.sim.system.find("Jupiter").map(|b| b.id()).expect("Jupiter");
+        app.delete_body(jupiter);
+        assert_eq!((app.sim.system.get(rogue).is_some(), app.sim.trackers.len()), (true, 1));
+        app.clear_all();
+        assert!(app.sim.trackers.is_empty());
+        assert!(!panel(&mut app).contains("Rogue:"));
+    }
+
+    /// The energy sparkline shares the bottom panel with the event log:
+    /// 300 points wide where the panel has room, two fifths of the panel on
+    /// a phone's, where it left the log some 60 points in which "loaded
+    /// 'Solar System' (9 bodies)" broke into a word a line.
+    #[test]
+    fn the_sparkline_leaves_the_event_log_room_on_a_phone() {
+        fn sparkline_width(shape: &egui::Shape) -> Option<f32> {
+            match shape {
+                egui::Shape::Rect(r) if r.fill == Color32::from_rgb(25, 25, 30) => Some(r.rect.width()),
+                egui::Shape::Vec(v) => v.iter().find_map(sparkline_width),
+                _ => None,
+            }
+        }
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0));
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            let out = out.expect("two frames");
+            let sparkline = out.shapes.iter().find_map(|s| sparkline_width(&s.shape)).expect("the sparkline");
+            let (_, log) = text_rects(&out).into_iter().find(|(t, _)| t.starts_with("loaded 'Solar System'")).expect("the log line");
+            (sparkline, log)
+        };
+        let (wide, log) = drawn(&mut app, 1366.0);
+        assert_eq!(wide, 300.0);
+        assert!(log.height() < 20.0, "one line: {log:?}");
+        let (narrow, log) = drawn(&mut app, 375.0);
+        assert!((120.0..=0.4 * 375.0).contains(&narrow), "{narrow}");
+        assert!(log.left() > narrow && log.right() <= 375.0 && log.height() < 20.0, "one line still, beside the sparkline: {log:?}");
+    }
+
     /// The loaded scenario's description is on show under the top bar, and
     /// Reset, which loads the same scenario again, keeps it there.
     #[test]
@@ -3748,6 +3985,40 @@ mod tests {
             let t = shown(&mut app);
             assert!(t.contains(flag), "{flag:?} not in {t:?}");
         }
+    }
+
+    /// The body editor's Hill radius is taken at the body's periapsis, as
+    /// `nbody info` and `show` take it, for every conic: the flyby preset's
+    /// comet, on a hyperbola about the Sun, read a radius from `|a|` with
+    /// `e` clamped to 0.999, which is off by the factor `1000 (e − 1)`: 2.3
+    /// for this comet, on `e ≈ 1.002`, and 2000 for a hyperbola of `e = 3`.
+    #[test]
+    fn body_editor_takes_the_hill_radius_at_the_periapsis() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("projectile-flyby").expect("preset"), "Comet flyby".into());
+        let spec = app.projectile_spec().expect("the comet");
+        let comet = app.sim.inject_projectile(&spec).expect("launched");
+        let sun = app.sim.system.find("Sun").cloned().expect("Sun");
+        let c = app.sim.system.get(comet).cloned().expect("the comet");
+        let mu = app.sim.system.g * (sun.mass() + c.mass());
+        let el = orbit::elements_from_state(mu, c.position - sun.position, c.velocity - sun.velocity);
+        assert!(!el.is_bound(), "{el:?}");
+        app.selected = Some(comet);
+        app.orbit_target = Some(sun.id());
+        let ctx = egui::Context::default();
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.bodies_panel(ui));
+            }));
+        }
+        let t = texts(&out.expect("two frames")).join("\n");
+        let hill = orbit::hill_radius_at(el.periapsis, c.mass(), sun.mass());
+        let expected = format!("Hill radius {}", app.fmt_len(hill));
+        assert!(t.contains(&expected), "{expected:?} not in {t:?}");
+        let clamped = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), c.mass(), sun.mass());
+        assert!(!t.contains(&format!("Hill radius {}", app.fmt_len(clamped))), "{t:?}");
+        assert!(t.contains("relative to Sun: unbound:"), "{t:?}");
     }
 
     /// The rectangle of the first text drawn that reads `label`, to click on.

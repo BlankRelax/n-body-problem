@@ -162,7 +162,7 @@ pub fn body_detail(system: &NBodySystem, body: &Body, u: &Units) -> String {
             let _ = writeln!(out, "  relative to {} (the most massive body):", primary.name);
             let _ = writeln!(out, "    distance      {}", u.len(r.norm()));
             let _ = writeln!(out, "    {}", elements_line(&el, u));
-            let hill = orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), body.mass(), primary.mass());
+            let hill = orbit::hill_radius_at(el.periapsis, body.mass(), primary.mass());
             let _ = writeln!(out, "    Hill radius   {}", u.len(hill));
             let roche_r = orbit::roche_limit_rigid(primary.radius(), primary.mean_density(), body.mean_density());
             let roche_f = orbit::roche_limit_fluid(primary.radius(), primary.mean_density(), body.mean_density());

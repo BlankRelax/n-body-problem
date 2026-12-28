@@ -411,8 +411,10 @@ impl Shell {
             "remove" | "rm" => {
                 let name = args.first().ok_or_else(|| anyhow!("remove <name>"))?;
                 let id = self.body_id(name)?;
-                self.sim.system.remove(id);
-                self.sim.reset_baseline();
+                // With any tracker that followed it as a projectile (see
+                // Simulation::remove_body): `outcome` would otherwise report
+                // the flight of a body that is gone.
+                self.sim.remove_body(id);
                 println!("removed {name}");
                 self.repick_dt();
             }
@@ -1231,6 +1233,53 @@ mod tests {
         let s = report::status(&mut sh.sim, &sh.units);
         let after = s.split("virial 2K/|U| = ").nth(1).and_then(|rest| rest.split_whitespace().next()).expect("the ratio");
         assert!(after.parse::<f64>().is_ok_and(|v| v > 0.0), "{s}");
+    }
+
+    /// `show` gives a body's Hill radius at its periapsis, as `nbody info`
+    /// does, for every conic: the flyby preset's comet, on a hyperbola about
+    /// the Sun, read a radius taken from `|a|` with `e` clamped to 0.999,
+    /// which is off by the factor `1000 (e − 1)` (2.3 for this comet, on
+    /// `e ≈ 1.002`; 2000 for a hyperbola of `e = 3`), and a Pythagorean body
+    /// falling from rest 1.2 mm, where its orbit goes through the primary.
+    #[test]
+    fn show_takes_the_hill_radius_at_the_periapsis() {
+        let mut sh = shell("projectile-flyby");
+        assert!(sh.execute("projectile").unwrap());
+        let (sun, comet) = (sh.sim.system.find("Sun").unwrap(), sh.sim.system.find("Comet").unwrap());
+        let mu = sh.sim.system.g * (sun.mass() + comet.mass());
+        let el = nbody_core::orbit::elements_from_state(mu, comet.position - sun.position, comet.velocity - sun.velocity);
+        assert!(!el.is_bound() && el.elements.e > 1.0, "{el:?}");
+        let hill = nbody_core::orbit::hill_radius_at(el.periapsis, comet.mass(), sun.mass());
+        let clamped = nbody_core::orbit::hill_radius(el.elements.a.abs(), el.elements.e.min(0.999), comet.mass(), sun.mass());
+        assert!((hill / clamped - 1.0).abs() > 1.0, "{hill} against {clamped}");
+        let detail = report::body_detail(&sh.sim.system, comet, &sh.units);
+        let expected = format!("Hill radius   {}", sh.units.len(hill));
+        assert!(detail.contains(&expected), "{expected:?} not in {detail}");
+        let sh = shell("pythagorean");
+        let m3 = sh.sim.system.find("m3").unwrap();
+        let detail = report::body_detail(&sh.sim.system, m3, &sh.units);
+        assert!(detail.contains("Hill radius   0 m\n"), "{detail}");
+    }
+
+    /// `remove` of a launched projectile takes its tracker with it: `outcome`
+    /// went on reporting the flight of a body that was gone, "in flight
+    /// (approaching)" until the next step and "undetermined" from then on,
+    /// beside the closest approach and energy of its last step. Removing
+    /// another body leaves the tracker in place.
+    #[test]
+    fn removing_a_projectile_drops_its_tracker() {
+        let mut sh = shell("projectile-capture");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("step 3").unwrap());
+        assert_eq!(sh.sim.trackers.len(), 1);
+        assert!(sh.execute("remove Rogue").unwrap());
+        assert!(sh.sim.system.find("Rogue").is_none());
+        assert!(sh.sim.trackers.is_empty());
+        assert_eq!(sh.execute("outcome").unwrap_err().to_string(), "no projectile launched yet");
+        assert!(sh.execute("projectile").unwrap());
+        assert!(sh.execute("remove Jupiter").unwrap());
+        assert_eq!((sh.sim.system.len(), sh.sim.trackers.len()), (2, 1));
+        assert!(sh.execute("outcome").unwrap());
     }
 
     /// `elements` with a name that is no body's printed "no bodies", of a

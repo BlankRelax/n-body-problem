@@ -477,8 +477,10 @@ save my_system.toml
   of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
   of energy / momentum / angular momentum, a warning, while the run is
-  on, when the speed asks for more steps than a frame's 30 ms can take,
-  an energy-error sparkline and the event log (collisions, launches).
+  on, when the speed asks for more steps than a frame's 30 ms can take
+  (the row flows onto a second line where the window is too narrow for
+  it), an energy-error sparkline and the event log (collisions, launches;
+  on a phone the sparkline narrows to leave the log room).
 * **Canvas:** drag to pan, scroll to zoom about the pointer (the point
   under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
@@ -548,7 +550,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 187 unit tests and a doctest, among them:
+`cargo test --workspace` runs 196 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -579,7 +581,14 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   how `nbody info`, `show` and the body editor read the Pythagorean
   bodies, which start at rest. Thrown out at the escape speed it is
   parabolic, faster hyperbolic, and a near-parabolic ellipse keeps the
-  apoapsis `p/(1 − e)` gives.
+  apoapsis `p/(1 − e)` gives. The Hill radius those three report is
+  taken at the periapsis, `q (m/3M)^{1/3}`, which every conic has:
+  `a(1 − e)` for an ellipse, `|a|(e − 1)` for a hyperbola and zero for a
+  fall from rest, where they fed the formula `|a|` with `e` clamped to
+  0.999, a radius off by the factor `1000 (e − 1)` for a hyperbola (2.3
+  for the flyby preset's comet, on `e ≈ 1.002`; 2000 for one of `e = 3`)
+  and of 1.2 mm for the Pythagorean bodies, whose orbits go through the
+  primary.
 * **Solar System preset periods** match `a^{3/2}` for all eight planets.
 * **Lagrange points** are equilibria of the co-rotating frame for mass
   ratios from 1e-3 to 1:2; the collinear points' growth rates equal those
@@ -730,9 +739,13 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
   which, `elements` with a name no body has is an error naming it rather
-  than a report of no bodies, and a body whose name holds a comma or a
+  than a report of no bodies, a body whose name holds a comma or a
   quote takes one column of the trajectory CSV `nbody run --output`
-  writes, quoted as RFC 4180 has it, where it split its row into nine.
+  writes, quoted as RFC 4180 has it, where it split its row into nine,
+  and `remove` of a launched projectile takes its tracker with it, so
+  `outcome` does not report the flight of a body that is gone, as it
+  did ("in flight (approaching)" until the next step, "undetermined"
+  from then on, over the figures of its last step).
 * **Diagnostics** gathered in one pass equal the system's own sums bit for
   bit, and the allocation-free potential equals the force module's. A lone
   body has no potential and so no virial ratio, which `status`, `nbody
@@ -822,4 +835,18 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   and Fit view with nothing to fit (the canvas cleared, then F, a side
   panel toggled or an empty file opened) keeps the scale it has, where a
   pixel per metre made the first body added a disc that filled the
-  canvas.
+  canvas, and the bottom panel's diagnostics flow onto a second line on
+  a window too narrow for them, where the row ran to 1458 points with
+  the warning that the clock falls behind, its last item, which a
+  1366-point screen clipped away in full, and the canvas's hint of what
+  the pointer and the keys do keeps to the right of the scale bar, in
+  full where there is room for it, shortened where there is room for
+  that and left out on a canvas narrower still, where the full line ran
+  under the bar on a 1000-point window with both panels open and off the
+  left edge of a phone's, and a projectile deleted with the Delete key or
+  the editor's button takes its tracker with it, as "Clear all" takes
+  them all, where the projectile panel went on reporting the flight of a
+  body that was gone, approaching and then undetermined, and the energy
+  sparkline, 300 points wide where the bottom panel has room, takes two
+  fifths of a phone's, where it left the event log some 60 points and a
+  word a line.
