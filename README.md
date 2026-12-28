@@ -477,8 +477,9 @@ save my_system.toml
   of from-infinity experiments on a copy of the system.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
   of energy / momentum / angular momentum, a warning, while the run is
-  on, when the speed asks for more steps than a frame's 30 ms can take,
-  an energy-error sparkline and the event log (collisions, launches).
+  on, when the speed asks for more steps than a frame's 30 ms can take
+  (the row flows onto a second line where the window is too narrow for
+  it), an energy-error sparkline and the event log (collisions, launches).
 * **Canvas:** drag to pan, scroll to zoom about the pointer (the point
   under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
@@ -548,7 +549,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 190 unit tests and a doctest, among them:
+`cargo test --workspace` runs 191 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -829,4 +830,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   and Fit view with nothing to fit (the canvas cleared, then F, a side
   panel toggled or an empty file opened) keeps the scale it has, where a
   pixel per metre made the first body added a disc that filled the
-  canvas.
+  canvas, and the bottom panel's diagnostics flow onto a second line on
+  a window too narrow for them, where the row ran to 1458 points with
+  the warning that the clock falls behind, its last item, which a
+  1366-point screen clipped away in full.

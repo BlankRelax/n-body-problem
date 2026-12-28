@@ -2114,17 +2114,23 @@ impl App {
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
         let d = self.diagnostics();
         let e = self.sim.conservation.energy_error(&d);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("t = {}", self.fmt_time(d.time))).strong());
+        // The row flows onto further lines where the window is too narrow
+        // for it, each item moved whole rather than broken inside a number:
+        // on one line it ran to some 1460 points with the lag warning, its
+        // last item, which a 1366-point screen clipped away in full, and
+        // under 974 points the drifts went with it.
+        ui.horizontal_wrapped(|ui| {
+            let item = |ui: &mut egui::Ui, text: egui::RichText| ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+            item(ui, egui::RichText::new(format!("t = {}", self.fmt_time(d.time))).strong());
             ui.separator();
-            ui.label(format!("{} bodies, {} steps, {} force evals", d.bodies, self.sim.steps, self.sim.force_evaluations));
+            item(ui, format!("{} bodies, {} steps, {} force evals", d.bodies, self.sim.steps, self.sim.force_evaluations).into());
             ui.separator();
-            ui.label(format!("last dt = {}", self.fmt_time(self.sim.last_dt)));
+            item(ui, format!("last dt = {}", self.fmt_time(self.sim.last_dt)).into());
             ui.separator();
             // Undefined without a potential (one body, or none), so a dash
             // rather than NaN: the giant impact starts with the proto-Earth alone.
             let virial = if d.virial_ratio.is_finite() { format!("{:.3}", d.virial_ratio) } else { "-".into() };
-            ui.label(format!("E = {:+.4e} J, 2K/|U| = {virial}", d.total));
+            item(ui, format!("E = {:+.4e} J, 2K/|U| = {virial}", d.total).into());
             ui.separator();
             let colour = if e.abs() < 1e-6 {
                 Color32::from_rgb(90, 220, 120)
@@ -2133,22 +2139,30 @@ impl App {
             } else {
                 Color32::from_rgb(230, 80, 80)
             };
-            ui.label(egui::RichText::new(format!("ΔE/E = {e:+.2e} (max {:.1e})", self.sim.conservation.max_energy_error)).color(colour));
-            ui.label(format!(
-                "Δp = {:.1e}, ΔL = {:.1e}",
-                self.sim.conservation.momentum_error(&d),
-                self.sim.conservation.angular_momentum_error(&d)
-            ));
+            item(ui, egui::RichText::new(format!("ΔE/E = {e:+.2e} (max {:.1e})", self.sim.conservation.max_energy_error)).color(colour));
+            item(
+                ui,
+                format!(
+                    "Δp = {:.1e}, ΔL = {:.1e}",
+                    self.sim.conservation.momentum_error(&d),
+                    self.sim.conservation.angular_momentum_error(&d)
+                )
+                .into(),
+            );
             if self.lagging {
                 let why = if self.steps_last_frame >= self.max_steps_per_frame {
                     format!("capped at {} steps a frame", self.max_steps_per_frame)
                 } else {
                     format!("{} steps a frame is all {} ms allows", self.steps_last_frame, (FRAME_STEP_BUDGET * 1e3).round())
                 };
-                ui.label(
-                    egui::RichText::new(format!("⚠ the clock falls behind: {why}; lower the speed or raise dt"))
-                        .color(Color32::from_rgb(240, 170, 60)),
-                );
+                let text = format!("⚠ the clock falls behind: {why}; lower the speed or raise dt");
+                // A sentence, so it may flow over the lines of a panel too
+                // narrow to hold it on one (a phone's); a wider panel gets
+                // it whole on a line of its own, as the items above.
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let width = ui.fonts(|f| f.layout_no_wrap(text.clone(), font, Color32::PLACEHOLDER).size().x);
+                let mode = if width <= ui.max_rect().width() { egui::TextWrapMode::Extend } else { egui::TextWrapMode::Wrap };
+                ui.add(egui::Label::new(egui::RichText::new(text).color(Color32::from_rgb(240, 170, 60))).wrap_mode(mode));
             }
         });
         ui.horizontal(|ui| {
@@ -3558,6 +3572,71 @@ mod tests {
             walk(&s.shape, &mut found);
         }
         found
+    }
+
+    /// Every text a frame's shapes draw, with the rectangle it is drawn in.
+    fn text_rects(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        fn walk(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => into.push((t.galley.text().to_string(), Rect::from_min_size(t.pos, t.galley.size()))),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for s in &out.shapes {
+            walk(&s.shape, &mut found);
+        }
+        found
+    }
+
+    /// The bottom panel's diagnostics flow onto a second line where the
+    /// window is too narrow for them, instead of running off its right
+    /// edge: on one line the row reached 1458 points with the warning that
+    /// the clock falls behind, its last item, which a laptop's 1366-point
+    /// screen clipped away in full, and under 974 points the momentum and
+    /// angular-momentum drifts went with it. Where there is room the row
+    /// is one line, as before.
+    #[test]
+    fn the_bottom_panel_wraps_its_diagnostics_on_a_narrow_screen() {
+        let mut app = App::new();
+        app.advance_frame(1.0 / 60.0);
+        app.lagging = true;
+        app.steps_last_frame = 7;
+        let ctx = egui::Context::default();
+        // A bottom panel is one widget tall until it has measured its
+        // content once; the second frame shows it all.
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0));
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            text_rects(&out.expect("two frames"))
+        };
+        let top_of = |texts: &[(String, Rect)], start: &str| {
+            texts.iter().find(|(t, _)| t.starts_with(start)).unwrap_or_else(|| panic!("no {start:?} in {texts:?}")).1.top()
+        };
+        // The items up to the drifts take 974 points: on a narrower panel
+        // the drifts, an item of their own, move whole to a later line; on
+        // a wider one only the warning does, whole where the panel can hold
+        // it on one line, flowing on from the drifts on a phone's.
+        for (width, drifts_move) in [(375.0, true), (800.0, true), (1000.0, false), (1366.0, false)] {
+            let texts = drawn(&mut app, width);
+            for (t, r) in &texts {
+                assert!(r.left() >= 0.0 && r.right() <= width, "{width}: {t:?} spans {}..{}", r.left(), r.right());
+            }
+            assert!(texts.iter().any(|(t, _)| t.contains("the clock falls behind")), "{width}: {texts:?}");
+            assert_eq!(top_of(&texts, "Δp = ") > top_of(&texts, "t = "), drifts_move, "{width}: where the drifts sit");
+            if width > 600.0 {
+                assert!(top_of(&texts, "⚠ the clock") > top_of(&texts, "Δp = "), "{width}: the warning is on a later line");
+            }
+        }
+        let texts = drawn(&mut app, 1920.0);
+        assert_eq!(top_of(&texts, "⚠ the clock"), top_of(&texts, "t = "), "one line where there is room: {texts:?}");
+        assert!(texts.iter().all(|(_, r)| r.right() <= 1920.0));
     }
 
     /// The loaded scenario's description is on show under the top bar, and
