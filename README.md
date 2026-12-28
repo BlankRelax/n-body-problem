@@ -479,7 +479,8 @@ save my_system.toml
   of energy / momentum / angular momentum, a warning, while the run is
   on, when the speed asks for more steps than a frame's 30 ms can take
   (the row flows onto a second line where the window is too narrow for
-  it), an energy-error sparkline and the event log (collisions, launches).
+  it), an energy-error sparkline and the event log (collisions, launches;
+  on a phone the sparkline narrows to leave the log room).
 * **Canvas:** drag to pan, scroll to zoom about the pointer (the point
   under it stays put), right-drag to tilt into 3-D,
   click a body, anywhere on its disc, to select it (its osculating orbit is
@@ -549,7 +550,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 195 unit tests and a doctest, among them:
+`cargo test --workspace` runs 196 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -845,4 +846,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   left edge of a phone's, and a projectile deleted with the Delete key or
   the editor's button takes its tracker with it, as "Clear all" takes
   them all, where the projectile panel went on reporting the flight of a
-  body that was gone, approaching and then undetermined.
+  body that was gone, approaching and then undetermined, and the energy
+  sparkline, 300 points wide where the bottom panel has room, takes two
+  fifths of a phone's, where it left the event log some 60 points and a
+  word a line.

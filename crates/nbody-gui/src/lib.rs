@@ -2193,7 +2193,12 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            let (rect, painter) = ui.allocate_painter(Vec2::new(300.0, 46.0), Sense::hover());
+            // The sparkline takes 300 points where the panel has room and
+            // two fifths of it where it has not, so that the event log
+            // beside it keeps a readable width on a phone, where it was
+            // left some 60 points and broke every line into a word a line.
+            let width = (0.4 * ui.available_width()).clamp(120.0, 300.0);
+            let (rect, painter) = ui.allocate_painter(Vec2::new(width, 46.0), Sense::hover());
             let rect = rect.rect;
             painter.rect_filled(rect, 3.0f32, Color32::from_rgb(25, 25, 30));
             if self.energy_history.len() > 1 {
@@ -3754,6 +3759,42 @@ mod tests {
         app.clear_all();
         assert!(app.sim.trackers.is_empty());
         assert!(!panel(&mut app).contains("Rogue:"));
+    }
+
+    /// The energy sparkline shares the bottom panel with the event log:
+    /// 300 points wide where the panel has room, two fifths of the panel on
+    /// a phone's, where it left the log some 60 points in which "loaded
+    /// 'Solar System' (9 bodies)" broke into a word a line.
+    #[test]
+    fn the_sparkline_leaves_the_event_log_room_on_a_phone() {
+        fn sparkline_width(shape: &egui::Shape) -> Option<f32> {
+            match shape {
+                egui::Shape::Rect(r) if r.fill == Color32::from_rgb(25, 25, 30) => Some(r.rect.width()),
+                egui::Shape::Vec(v) => v.iter().find_map(sparkline_width),
+                _ => None,
+            }
+        }
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0));
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                    egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| app.bottom_panel(ui));
+                }));
+            }
+            let out = out.expect("two frames");
+            let sparkline = out.shapes.iter().find_map(|s| sparkline_width(&s.shape)).expect("the sparkline");
+            let (_, log) = text_rects(&out).into_iter().find(|(t, _)| t.starts_with("loaded 'Solar System'")).expect("the log line");
+            (sparkline, log)
+        };
+        let (wide, log) = drawn(&mut app, 1366.0);
+        assert_eq!(wide, 300.0);
+        assert!(log.height() < 20.0, "one line: {log:?}");
+        let (narrow, log) = drawn(&mut app, 375.0);
+        assert!((120.0..=0.4 * 375.0).contains(&narrow), "{narrow}");
+        assert!(log.left() > narrow && log.right() <= 375.0 && log.height() < 20.0, "one line still, beside the sparkline: {log:?}");
     }
 
     /// The loaded scenario's description is on show under the top bar, and
