@@ -24,6 +24,11 @@
 // headless browser without a GPU reads the WebGL canvas back to the
 // processor to composite it and says so, which tells nothing about the page.
 //
+// WINDOW=<width>x<height> opens the pages at that size instead of the
+// 1280×720 of Playwright's default window: `WINDOW=390x844` is a phone
+// held upright, where the side panels start hidden and the top bar wraps
+// onto several rows, and the same checks apply.
+//
 // Needs Playwright with its Chromium (`npm install playwright && npx
 // playwright install chromium` where they are not installed already).
 
@@ -47,6 +52,14 @@ const PAGES = [
   { url: '/index.html', label: 'dist/index.html' },
   { url: '/single/n-body-problem.html', label: 'dist-single/n-body-problem.html' },
 ];
+// The window the pages are opened in: WINDOW=<width>x<height>, or
+// Playwright's default.
+const WINDOW = (process.env.WINDOW ?? '1280x720').match(/^(\d+)x(\d+)$/);
+if (!WINDOW) {
+  console.error(`WINDOW must be <width>x<height>, such as 390x844, not ${JSON.stringify(process.env.WINDOW)}`);
+  process.exit(2);
+}
+const VIEWPORT = { width: Number(WINDOW[1]), height: Number(WINDOW[2]) };
 // How long the simulator may take to start on a cold, slow machine: the
 // browser compiles the module on the way in.
 const START_TIMEOUT_MS = 90_000;
@@ -133,7 +146,7 @@ const browser = await chromium.launch();
 let failures = 0;
 try {
   for (const { url, label } of PAGES) {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: VIEWPORT });
     const problems = [];
     const seen = [];
     page.on('console', (msg) => {
@@ -189,9 +202,9 @@ try {
       if (moved < MIN_MOVED) {
         problems.push(`the picture did not change over ${RUN_MS} ms of running: ${(100 * moved).toFixed(3)}% of the pixels differ`);
       }
-      summary = `canvas ${size.width}×${size.height}, up after ${startup.toFixed(1)} s, ${(100 * drawn).toFixed(0)}% drawn, ${(
-        100 * moved
-      ).toFixed(2)}% changed over ${RUN_MS} ms of running`;
+      summary = `window ${VIEWPORT.width}×${VIEWPORT.height}, canvas ${size.width}×${size.height}, up after ${startup.toFixed(
+        1,
+      )} s, ${(100 * drawn).toFixed(0)}% drawn, ${(100 * moved).toFixed(2)}% changed over ${RUN_MS} ms of running`;
     } catch (err) {
       const text = await page.locator('#game').textContent().catch(() => '');
       problems.push(`${err.message.split('\n')[0]}${text?.trim() ? ` (the page says: ${text.trim()})` : ''}`);

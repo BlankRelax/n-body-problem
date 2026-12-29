@@ -85,6 +85,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-problem.html
 node scripts/check.mjs      # opens both in a headless Chromium and fails on any console error
+WINDOW=390x844 node scripts/check.mjs   # the same at a phone's size
 ```
 
 The script builds with the `wasm-release` cargo profile, which is the
@@ -103,6 +104,10 @@ integration loop is live), and when nothing has been written to the
 console at the error or warning level, no exception has gone uncaught and
 no request has failed; a build that is missing its module, or a binding
 that starts printing a deprecation notice, fails it within a few seconds.
+`WINDOW=<width>x<height>` opens the pages in a window of that size instead
+of Playwright's 1280×720: at a phone's `390x844` the side panels start
+hidden and the top bar wraps onto several rows, and the same checks
+apply.
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
@@ -764,7 +769,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   page must each start the simulator, draw the interface on a sized canvas
   and move the picture over a second of running, with nothing on the
   console at the error or warning level, no uncaught exception and no
-  failed request.
+  failed request, in a laptop's window and (`WINDOW=390x844`) a phone's.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
