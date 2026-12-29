@@ -69,6 +69,31 @@ fn vec3_drags(ui: &mut egui::Ui, v: &mut [f64; 3], min_speed: f64) -> bool {
     changed
 }
 
+/// Adds `contents` as one control `width` points wide: a wrapping row takes
+/// it whole, on the next row when this one has no room for it. A slider or
+/// a combo box is a layout of its own, which egui gives the room left on
+/// the row and then fills past its edge (the slider's value box after its
+/// rail, the combo's text after its start), so at the end of a narrow row
+/// either ran off the screen; measured first, it is placed where it fits.
+fn whole(ui: &mut egui::Ui, width: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    let height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(Vec2::new(width, height), egui::Layout::left_to_right(egui::Align::Center), contents);
+}
+
+/// The width of `text` in the given text style, in points, on one line.
+fn text_width(ui: &egui::Ui, text: &str, style: egui::TextStyle) -> f32 {
+    ui.fonts(|f| f.layout_no_wrap(text.to_owned(), style.resolve(ui.style()), Color32::PLACEHOLDER).size().x)
+}
+
+/// The width a combo box showing `text` takes, as egui lays it out: the
+/// text and its arrow, never narrower than `min` (egui's `combo_width`
+/// when none is given), inside the button's padding.
+fn combo_width(ui: &egui::Ui, text: &str, min: Option<f32>) -> f32 {
+    let s = ui.spacing();
+    let inner = text_width(ui, text, egui::TextStyle::Button) + s.icon_spacing + s.icon_width;
+    inner.max(min.unwrap_or(s.combo_width) - 2.0 * s.button_padding.x) + 2.0 * s.button_padding.x
+}
+
 fn c32(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -1014,17 +1039,27 @@ impl App {
 
     fn top_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            // Each control keeps its text on one line and moves whole to
+            // the next row where the row has no room for it. Left to wrap
+            // its text, a control at the end of a row was laid out in the
+            // room that was left, a word to a line, and ran off the right
+            // edge of a phone's screen: the labels and trails boxes, the
+            // trail span's label and the "projectile panel" box were
+            // clipped away there, with no way to switch them on.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             let names = presets::names();
             let mut chosen = self.preset_index;
-            egui::ComboBox::from_id_salt("preset").selected_text(names[self.preset_index].0).width(190.0).show_ui(ui, |ui| {
-                for (group, members) in presets::groups() {
-                    ui.add_enabled(false, egui::Label::new(egui::RichText::new(*group).small().strong()));
-                    for m in members.iter() {
-                        if let Some(i) = names.iter().position(|(n, _)| n == m) {
-                            ui.selectable_value(&mut chosen, i, *m).on_hover_text(names[i].1);
+            whole(ui, combo_width(ui, names[self.preset_index].0, Some(190.0)), |ui| {
+                egui::ComboBox::from_id_salt("preset").selected_text(names[self.preset_index].0).width(190.0).show_ui(ui, |ui| {
+                    for (group, members) in presets::groups() {
+                        ui.add_enabled(false, egui::Label::new(egui::RichText::new(*group).small().strong()));
+                        for m in members.iter() {
+                            if let Some(i) = names.iter().position(|(n, _)| n == m) {
+                                ui.selectable_value(&mut chosen, i, *m).on_hover_text(names[i].1);
+                            }
                         }
                     }
-                }
+                });
             });
             if chosen != self.preset_index {
                 self.preset_index = chosen;
@@ -1062,23 +1097,45 @@ impl App {
                 self.reset();
             }
             ui.separator();
-            ui.label("speed");
-            ui.add(egui::Slider::new(&mut self.time_scale, 1e-4..=1e5).logarithmic(true).suffix(format!(" {}/s", self.unit_spec.time)));
+            // The speed slider and its value box are one control, laid out
+            // by egui in whatever room the row has left, the box after the
+            // rail: at the end of a narrow row the box ran off the edge.
+            // Measured first (the box shows at most four decimals, so the
+            // value written with four is at least as wide as the box's
+            // text) and allocated whole, the control moves to the next
+            // row when the row cannot hold it.
+            let suffix = format!(" {}/s", self.unit_spec.time);
+            let s = ui.spacing();
+            let width = text_width(ui, "speed", egui::TextStyle::Body)
+                + s.item_spacing.x
+                + s.slider_width
+                + s.item_spacing.x
+                + text_width(ui, &format!("{:.4}{suffix}", self.time_scale), egui::TextStyle::Button)
+                + 2.0 * s.button_padding.x;
+            whole(ui, width, |ui| {
+                ui.label("speed");
+                ui.add(egui::Slider::new(&mut self.time_scale, 1e-4..=1e5).logarithmic(true).max_decimals(4).suffix(suffix));
+            });
             ui.separator();
             let mut integ = self.sim.config().integrator;
-            egui::ComboBox::from_id_salt("integrator").selected_text(integ.name()).show_ui(ui, |ui| {
-                for k in IntegratorKind::ALL {
-                    ui.selectable_value(&mut integ, k, k.name()).on_hover_text(k.description());
-                }
+            whole(ui, combo_width(ui, integ.name(), None), |ui| {
+                egui::ComboBox::from_id_salt("integrator").selected_text(integ.name()).show_ui(ui, |ui| {
+                    for k in IntegratorKind::ALL {
+                        ui.selectable_value(&mut integ, k, k.name()).on_hover_text(k.description());
+                    }
+                });
             });
             if integ != self.sim.config().integrator {
                 self.sim.set_integrator(integ);
             }
             let mut coll = self.sim.config().collisions;
-            egui::ComboBox::from_id_salt("collisions").selected_text(format!("collisions: {coll}")).show_ui(ui, |ui| {
-                for m in CollisionMode::ALL {
-                    ui.selectable_value(&mut coll, m, m.name());
-                }
+            let shown = format!("collisions: {coll}");
+            whole(ui, combo_width(ui, &shown, None), |ui| {
+                egui::ComboBox::from_id_salt("collisions").selected_text(shown).show_ui(ui, |ui| {
+                    for m in CollisionMode::ALL {
+                        ui.selectable_value(&mut coll, m, m.name());
+                    }
+                });
             });
             if coll != self.sim.config().collisions {
                 self.sim.set_collisions(coll);
@@ -3666,6 +3723,47 @@ mod tests {
         let texts = drawn(&mut app, 1920.0);
         assert_eq!(top_of(&texts, "⚠ the clock"), top_of(&texts, "t = "), "one line where there is room: {texts:?}");
         assert!(texts.iter().all(|(_, r)| r.right() <= 1920.0));
+    }
+
+    /// The top bar's controls move whole to the next row where the window
+    /// is too narrow for them, instead of running off its right edge: on a
+    /// phone's 390-point screen the labels and trails boxes, the trail
+    /// span's label and the "projectile panel" box were laid out past the
+    /// edge and clipped, so a phone had no way to switch the trails or the
+    /// side panels on. Every text the bar draws must lie inside the window,
+    /// at a phone's width, a tablet's and a laptop's alike, and every
+    /// control must be drawn somewhere.
+    #[test]
+    fn the_top_bar_keeps_every_control_inside_a_narrow_window() {
+        let mut app = App::new();
+        let ctx = egui::Context::default();
+        // A top panel is one widget tall until it has measured its content
+        // once; the second frame shows it all.
+        let drawn = |app: &mut App, width: f32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0));
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                    egui::TopBottomPanel::top("top").show(ctx, |ui| app.top_panel(ui));
+                }));
+            }
+            text_rects(&out.expect("two frames"))
+        };
+        let controls = ["labels", "trails", "spanning", "L points", "co-rotate", "bodies panel", "projectile panel", "⛶ Full screen (F11)"];
+        for width in [375.0, 390.0, 800.0, 1366.0] {
+            let texts = drawn(&mut app, width);
+            for (t, r) in &texts {
+                assert!(r.left() >= 0.0 && r.right() <= width, "{width}: {t:?} spans {}..{}", r.left(), r.right());
+            }
+            for c in controls {
+                assert!(texts.iter().any(|(t, _)| t == c), "{width}: no {c:?} in {texts:?}");
+            }
+        }
+        // Where there is room the bar is one row, as before (on the desktop
+        // it holds the file field and its buttons too, some 2,300 points).
+        let texts = drawn(&mut app, 2600.0);
+        let top = texts.iter().find(|(t, _)| t == "Reset").expect("Reset").1.top();
+        assert!(controls.iter().all(|c| texts.iter().any(|(t, r)| t == c && r.top() == top)), "one row: {texts:?}");
     }
 
     /// The canvas hint keeps to the right of the scale bar: in full where

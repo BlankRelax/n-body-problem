@@ -434,7 +434,9 @@ save my_system.toml
   as a chord every few points rather than a segment per sample); the
   Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
-  full screen (also F11; Esc leaves). Under the bar, "About this scenario"
+  full screen (also F11; Esc leaves). On a window too narrow for the bar
+  its controls move whole onto further rows, the speed slider with its
+  value and a drop-down with its text. Under the bar, "About this scenario"
   gives the loaded scenario's description, the text `nbody info` prints;
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
@@ -550,7 +552,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 196 unit tests and a doctest, among them:
+`cargo test --workspace` runs 197 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -849,4 +851,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   body that was gone, approaching and then undetermined, and the energy
   sparkline, 300 points wide where the bottom panel has room, takes two
   fifths of a phone's, where it left the event log some 60 points and a
-  word a line.
+  word a line, and the top bar keeps every control inside a window of
+  375, 390, 800 or 1366 points, each moved whole to the next row where
+  its row has no room for it (a control left to wrap its text was laid
+  out in the room that was left and ran off the edge: on a phone the
+  labels and trails boxes, the trail span's label and the "projectile
+  panel" box were clipped away, with no way to switch them on; the speed
+  slider and the drop-downs, which egui lays out in whatever room the row
+  has left, are measured and allocated whole), while a window with room
+  for the bar shows it on one row.
