@@ -528,8 +528,9 @@ crates/nbody-gui/src
   lib.rs           eframe/egui application (desktop and WebAssembly)     main.rs  desktop entry point
 ```
 
-The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
-`rand` and `thiserror`, plus `rayon` behind its optional `parallel` feature.
+Every crate is `#![forbid(unsafe_code)]`. The core depends only on `serde`,
+`toml`, `rand` and `thiserror`, plus `rayon` behind its optional `parallel`
+feature.
 
 ---
 

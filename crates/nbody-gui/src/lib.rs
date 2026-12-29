@@ -12,6 +12,8 @@
 //! (drag to pan, scroll to zoom, right-drag to tilt, click to select), which
 //! can draw the Lagrange points of a chosen pair and turn with them.
 
+#![forbid(unsafe_code)]
+
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use nbody_core::body::{Body, BodyId, BodyKind};
 use nbody_core::collision::CollisionMode;
