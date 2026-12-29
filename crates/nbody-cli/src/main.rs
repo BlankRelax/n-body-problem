@@ -1,5 +1,7 @@
 //! `nbody`: command-line driver for the N-body simulator.
 
+#![forbid(unsafe_code)]
+
 mod repl;
 mod report;
 

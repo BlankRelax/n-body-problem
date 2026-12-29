@@ -85,6 +85,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
 node scripts/build.mjs      # dist/ (a static site) and dist-single/n-body-problem.html
 node scripts/check.mjs      # opens both in a headless Chromium and fails on any console error
+WINDOW=390x844 node scripts/check.mjs   # the same at a phone's size
 ```
 
 The script builds with the `wasm-release` cargo profile, which is the
@@ -103,6 +104,12 @@ integration loop is live), and when nothing has been written to the
 console at the error or warning level, no exception has gone uncaught and
 no request has failed; a build that is missing its module, or a binding
 that starts printing a deprecation notice, fails it within a few seconds.
+`WINDOW=<width>x<height>` opens the pages in a window of that size instead
+of Playwright's 1280×720: at a phone's `390x844` the side panels start
+hidden and the top bar wraps onto several rows, and the same checks
+apply. Every push and pull request runs the formatter, clippy on both
+targets, the tests, the web build and the check at both sizes
+(`.github/workflows/ci.yml`).
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
@@ -434,7 +441,9 @@ save my_system.toml
   as a chord every few points rather than a segment per sample); the
   Lagrange-point overlay and
   the co-rotating view, which turns by the angle of the positions it draws;
-  full screen (also F11; Esc leaves). Under the bar, "About this scenario"
+  full screen (also F11; Esc leaves). On a window too narrow for the bar
+  its controls move whole onto further rows, the speed slider with its
+  value and a drop-down with its text. Under the bar, "About this scenario"
   gives the loaded scenario's description, the text `nbody info` prints;
   fold it away with its header. It stays through Reset.
 * **Left panel:** the body list, with masses in the scenario's unit written
@@ -519,8 +528,9 @@ crates/nbody-gui/src
   lib.rs           eframe/egui application (desktop and WebAssembly)     main.rs  desktop entry point
 ```
 
-The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
-`rand` and `thiserror`, plus `rayon` behind its optional `parallel` feature.
+Every crate is `#![forbid(unsafe_code)]`. The core depends only on `serde`,
+`toml`, `rand` and `thiserror`, plus `rayon` behind its optional `parallel`
+feature.
 
 ---
 
@@ -550,7 +560,7 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 196 unit tests and a doctest, among them:
+`cargo test --workspace` runs 197 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -762,7 +772,9 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   page must each start the simulator, draw the interface on a sized canvas
   and move the picture over a second of running, with nothing on the
   console at the error or warning level, no uncaught exception and no
-  failed request.
+  failed request, in a laptop's window and (`WINDOW=390x844`) a phone's.
+  The CI workflow runs it both ways after the formatter, clippy on both
+  targets and the tests, on every push.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
@@ -849,4 +861,12 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   body that was gone, approaching and then undetermined, and the energy
   sparkline, 300 points wide where the bottom panel has room, takes two
   fifths of a phone's, where it left the event log some 60 points and a
-  word a line.
+  word a line, and the top bar keeps every control inside a window of
+  375, 390, 800 or 1366 points, each moved whole to the next row where
+  its row has no room for it (a control left to wrap its text was laid
+  out in the room that was left and ran off the edge: on a phone the
+  labels and trails boxes, the trail span's label and the "projectile
+  panel" box were clipped away, with no way to switch them on; the speed
+  slider and the drop-downs, which egui lays out in whatever room the row
+  has left, are measured and allocated whole), while a window with room
+  for the bar shows it on one row.

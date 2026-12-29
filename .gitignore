@@ -5,3 +5,6 @@
 .DS_Store
 /dist
 /dist-single
+# Playwright, installed beside scripts/check.mjs where it is not installed globally
+/node_modules
+/package-lock.json
