@@ -107,7 +107,9 @@ that starts printing a deprecation notice, fails it within a few seconds.
 `WINDOW=<width>x<height>` opens the pages in a window of that size instead
 of Playwright's 1280×720: at a phone's `390x844` the side panels start
 hidden and the top bar wraps onto several rows, and the same checks
-apply.
+apply. Every push and pull request runs the formatter, clippy on both
+targets, the tests, the web build and the check at both sizes
+(`.github/workflows/ci.yml`).
 
 `dist/` is a static site: serve it from any web server, or embed the module
 elsewhere by importing `pkg/nbody_gui.js` and calling its exported
@@ -770,6 +772,8 @@ The core is `#![forbid(unsafe_code)]` and depends only on `serde`, `toml`,
   and move the picture over a second of running, with nothing on the
   console at the error or warning level, no uncaught exception and no
   failed request, in a laptop's window and (`WINDOW=390x844`) a phone's.
+  The CI workflow runs it both ways after the formatter, clippy on both
+  targets and the tests, on every push.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
