@@ -609,7 +609,7 @@ impl Shell {
                     .transpose()?
                     .map(|t| t * u.time)
                     .or(self.projectile_max_time)
-                    .unwrap_or(100.0 * u.time);
+                    .unwrap_or_else(|| self.default_sweep_max_time(&template, &bs, &vs));
                 let result = self.run_sweep(&template, &bs, &vs, max_time);
                 print!("{}", self.sweep_report(&result));
             }
@@ -655,6 +655,30 @@ impl Shell {
             kv.remove(key);
         }
         self.projectile_spec(&kv, true)
+    }
+
+    /// How long a projectile run or a sweep's cells get when neither the
+    /// command nor the scenario's `[projectile]` says: 100 time units, or
+    /// three times the flight time to periapsis of the approach when that
+    /// is longer (`projectile::default_max_time`), so that a launch from
+    /// far out is given the time to come in, pass and go back out to where
+    /// an ejection is declared. A sweep gets the longest time any of its
+    /// cells needs: its slowest, widest approach takes the longest.
+    pub fn default_max_time<'a>(&self, template: &ProjectileSpec, cells: impl IntoIterator<Item = (&'a f64, &'a f64)>) -> f64 {
+        let floor = 100.0 * self.units.sys.time;
+        let mut spec = template.clone();
+        let mut longest = floor;
+        for (&v_inf, &b) in cells {
+            spec.v_infinity = v_inf;
+            spec.impact_parameter = b;
+            longest = longest.max(projectile::default_max_time(&self.sim.system, &spec, floor));
+        }
+        longest
+    }
+
+    /// [`default_max_time`](Self::default_max_time) for a sweep over `vs` and `bs`.
+    pub fn default_sweep_max_time(&self, template: &ProjectileSpec, bs: &[f64], vs: &[f64]) -> f64 {
+        self.default_max_time(template, vs.iter().flat_map(|v| bs.iter().map(move |b| (v, b))))
     }
 
     /// For a `template` a missing `vinf` gets a placeholder, since the

@@ -381,7 +381,11 @@ spec at a system, from the start distance given or the default
 the largest radius, three times the periapsis and the impact parameter,
 whichever is largest); `inject` starts the projectile on its state, the
 reports and the GUI's panel quote its periapsis, flight time and
-deflection.
+deflection, and a run told no time to give up after gets three of that
+flight time, or 100 time units if that is more (`default_max_time`): the
+Solar System preset's default start lies 300 au out, 226 years at 1 au/yr,
+and an ejection is declared only once the projectile has gone back out
+past its start distance.
 
 **Why capture needs a third body.** In the two-body problem energy is
 conserved along the hyperbola, so a body arriving with `v∞ > 0` leaves with

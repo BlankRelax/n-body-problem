@@ -212,7 +212,8 @@ launch velocity. The two-body prediction for the closest approach
 `q = sqrt(a² + b²) − a` with `a = GM/v∞²`, the flight time to it from the
 start (the hyperbolic Kepler equation) and the Rutherford deflection angle
 `2 atan(GM/(b v∞²))` are printed for comparison; the time says how far to
-run to see the encounter.
+run to see the encounter, and the run is given three of it before it gives
+up when nothing else says.
 
 A single star cannot capture anything: energy conservation sends the
 visitor back out with the same `v∞`. Capture needs a planet to absorb
@@ -563,7 +564,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 201 unit tests and a doctest, among them:
+`cargo test --workspace` runs 204 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -692,6 +693,19 @@ feature.
   and 7.5 au after later passes by Jupiter, and a rock lobbed up from a
   body below the escape speed, bound from the start, is reported merged
   when it falls back.
+* **A projectile is given the time its approach needs.** `nbody
+  projectile`, `nbody sweep`, the shell's `sweep` and the GUI's sweep,
+  told no time to give up after by the command or the scenario, allowed
+  100 time units; the default start lies ten times the system's extent
+  out, 300 au for the Solar System preset, and an ejection is declared
+  only once the projectile has gone back out past it, so a rogue planet
+  at 1 au/yr was given up on after 100 years with 186 au still to go and
+  every cell of a sweep at the preset was a `?`. The default is now the
+  longer of those 100 units and three times the analytic flight time to
+  periapsis (in, past and out again take two), for a sweep the longest
+  any of its cells needs, and the GUI's "give up after" starts at the
+  value its default grid's slowest, widest cell needs; a scenario's own
+  `max_time`, a `--max-time` or a `maxtime=` still rule.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
   swept range, whichever way round the range is given; a sweep run on the
   thread pool gives each cell the outcome that cell's experiment gives run

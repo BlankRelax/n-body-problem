@@ -646,7 +646,6 @@ impl App {
                     self.p_angle = p.direction.y.atan2(p.direction.x).to_degrees();
                     self.p_side = p.offset_direction.map(|o| Vec3::Z.cross(p.direction).dot(o) >= 0.0).unwrap_or(true);
                     self.p_start = p.start_distance.map(|d| d / self.units.length).unwrap_or(0.0);
-                    self.p_max_time = built.projectile_max_time.map(|t| t / self.units.time).unwrap_or(100.0);
                     self.sweep_b = [0.5 * self.p_b, 1.5 * self.p_b];
                     self.sweep_v = [0.5 * self.p_v_inf, 2.0 * self.p_v_inf];
                 } else {
@@ -662,7 +661,12 @@ impl App {
                 self.new_a = built.system.extent() / self.units.length * 0.5;
                 self.new_around = built.system.most_massive().map(|b| b.id());
                 self.orbit_target = self.new_around;
+                let max_time = built.projectile_max_time;
                 self.sim = Simulation::new(built.system, built.config);
+                // The sweep's "give up after": the scenario's, or long enough
+                // for the slowest, widest approach the panel proposes (see
+                // `default_max_time`), which needs the system in place.
+                self.p_max_time = max_time.unwrap_or_else(|| self.default_max_time()) / self.units.time;
                 self.sim_target = self.sim.system.time;
                 // The new scenario's steps may cost far more than the old
                 // one's: the first frame reads its clock every step.
@@ -2198,6 +2202,25 @@ impl App {
         Ok(spec)
     }
 
+    /// How long the panel's sweep gives each cell when the scenario does
+    /// not say, in seconds: 100 time units, or three flight times to
+    /// periapsis of the slowest, widest approach among the panel's launch
+    /// and its default sweep grid when that is longer
+    /// (`projectile::default_max_time`). An ejection is declared only once
+    /// the projectile has gone back out past its start distance, so a sweep
+    /// at the Solar System preset, whose start lies 300 au out, was all
+    /// question marks after a hundred years a cell.
+    fn default_max_time(&self) -> f64 {
+        let floor = 100.0 * self.units.time;
+        let Ok(template) = self.projectile_spec() else { return floor };
+        let u = self.units;
+        let cells = [(self.p_v_inf, self.p_b), (self.sweep_v[0].min(self.sweep_v[1]), self.sweep_b[0].max(self.sweep_b[1]))];
+        cells.into_iter().fold(floor, |longest, (v, b)| {
+            let spec = ProjectileSpec { v_infinity: v * u.velocity(), impact_parameter: b * u.length, ..template.clone() };
+            longest.max(projectile::default_max_time(&self.sim.system, &spec, floor))
+        })
+    }
+
     fn run_sweep(&mut self) {
         let template = match self.projectile_spec() {
             Ok(s) => s,
@@ -3479,6 +3502,35 @@ mod tests {
         // Its speeds in the scenario's units, as the rest of the display.
         assert!(last.contains("au/year") && !last.contains("km/s"), "{last}");
         assert_eq!(app.energy_history.len(), samples + steps);
+    }
+
+    /// The sweep's "give up after" starts at a value its cells can reach a
+    /// verdict within: the scenario's own `max_time` where it has one, else
+    /// 100 time units or three flight times to periapsis of the slowest,
+    /// widest approach of the default grid, whichever is longer. At the
+    /// Solar System, whose default start lies 300 au out, a sweep of a
+    /// hundred years a cell was all question marks, the projectile of
+    /// every cell still on its way in when its time ran out.
+    #[test]
+    fn the_sweeps_give_up_time_covers_the_default_grids_slowest_approach() {
+        use nbody_core::units::{AU, YEAR};
+        let mut app = App::new();
+        assert_eq!(app.units.time, YEAR);
+        let (v, b) = (app.sweep_v[0] * app.units.velocity(), app.sweep_b[1] * app.units.length);
+        assert!(v < 0.6 * AU / YEAR && b > 50.0 * AU, "the slowest, widest cell: v∞ = {v}, b = {b}");
+        let template = app.projectile_spec().expect("the panel's launch");
+        let slowest = ProjectileSpec { v_infinity: v, impact_parameter: b, ..template.clone() };
+        let expected = projectile::default_max_time(&app.sim.system, &slowest, 100.0 * YEAR);
+        assert!(expected > 500.0 * YEAR, "{} yr", expected / YEAR);
+        assert!((app.p_max_time * YEAR / expected - 1.0).abs() < 1e-12, "{} yr against {} yr", app.p_max_time, expected / YEAR);
+        // Every cell of the default grid is covered: the fastest, narrowest needs far less.
+        let quickest = ProjectileSpec { v_infinity: app.sweep_v[1] * AU / YEAR, impact_parameter: app.sweep_b[0] * AU, ..template };
+        assert!(projectile::default_max_time(&app.sim.system, &quickest, 100.0 * YEAR) < expected);
+        // A scenario with its own max_time keeps it; a compact system keeps the floor.
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "Giant impact".into());
+        assert_eq!(app.p_max_time, 40.0);
+        app.load_scenario(presets::preset("inner-solar-system").expect("preset"), "Inner".into());
+        assert_eq!(app.p_max_time, 100.0);
     }
 
     /// The projectile panel says when the launch it proposes reaches
