@@ -94,7 +94,13 @@ The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
 falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
 head-on encounter with `dt_min = 0` the formula can otherwise ask for steps
 smaller than the spacing of floating-point numbers around the current time,
-so that `t + Δt == t` and the bodies move while the clock stands still.
+so that `t + Δt == t` and the bodies move while the clock stands still. A
+fixed step has the same floor: one smaller than that spacing (`dt 1e-20`
+typed for `1e-2` in the shell, a year in) added nothing to the clock, step
+after step, and `run_until` never returned; it is taken at the clock's
+resolution instead, so the run creeps on at the smallest step the clock
+can show (`last_dt`) rather than spinning in place
+(`fixed_steps_below_the_clock_resolution_still_advance_the_clock`).
 Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
 reject non-positive steps and `dt_min > dt_max` with an error
 (`TimestepPolicy::validate`). An infinite `dt_max` is allowed (it is the
@@ -369,7 +375,17 @@ direction onto the requested approach direction and the asymptote's offset
 Kepler equation then gives the flight time to periapsis
 (`approach_geometry`), which `presets::projectile_capture_with_lag` uses to
 phase Jupiter so that it is at a chosen angle from the periapsis point when
-the projectile arrives.
+the projectile arrives. `approach_of` is that geometry for a projectile
+spec at a system, from the start distance given or the default
+(`default_start_distance`: ten times the system's extent, a hundred times
+the largest radius, three times the periapsis and the impact parameter,
+whichever is largest); `inject` starts the projectile on its state, the
+reports and the GUI's panel quote its periapsis, flight time and
+deflection, and a run told no time to give up after gets three of that
+flight time, or 100 time units if that is more (`default_max_time`): the
+Solar System preset's default start lies 300 au out, 226 years at 1 au/yr,
+and an ejection is declared only once the projectile has gone back out
+past its start distance.
 
 **Why capture needs a third body.** In the two-body problem energy is
 conserved along the hyperbola, so a body arriving with `v∞ > 0` leaves with

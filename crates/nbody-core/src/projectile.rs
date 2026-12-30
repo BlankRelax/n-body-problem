@@ -188,6 +188,8 @@ pub fn hyperbolic_approach_state(
 pub struct ApproachGeometry {
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Distance from the focus the hyperbola was evaluated at: `|position|`, as given.
+    pub start_distance: f64,
     /// Periapsis point relative to the focus.
     pub periapsis: Vec3,
     pub periapsis_distance: f64,
@@ -234,6 +236,7 @@ pub fn approach_geometry(
         return Ok(ApproachGeometry {
             position: -dir * d,
             velocity: dir * speed,
+            start_distance: d,
             periapsis: Vec3::ZERO,
             periapsis_distance: 0.0,
             time_to_periapsis: t,
@@ -256,6 +259,7 @@ pub fn approach_geometry(
     Ok(ApproachGeometry {
         position: h.rotate(r_pf),
         velocity: h.rotate(v_pf),
+        start_distance: d,
         periapsis: h.rotate(Vec3::new(h.q, 0.0, 0.0)),
         periapsis_distance: h.q,
         time_to_periapsis,
@@ -272,26 +276,54 @@ pub fn default_start_distance(system: &NBodySystem, mu: f64, v_inf: f64, b: f64)
     (10.0 * extent).max(100.0 * radius).max(3.0 * q).max(3.0 * b)
 }
 
-/// Create the projectile body on its incoming hyperbola and a tracker for
-/// it. A name already in use gets a numeric suffix
-/// ([`NBodySystem::unique_name`]): a second projectile launched under the
-/// same name must not leave two bodies of one name, which a saved scenario
-/// would refuse to reload.
+/// How long a run should give `spec`, fired at `system`, to reach a verdict
+/// when neither the scenario nor the caller says: `floor`, or three times
+/// the flight time from the start distance to periapsis when that is
+/// longer. An ejection is declared only once the projectile has receded
+/// past its start distance again, two flight times in, a capture once it
+/// is past periapsis and clear of every secondary's Hill sphere, so a run
+/// of the floor alone can end with the projectile still on its way in: the
+/// Solar System preset puts the start ten times Neptune's distance out,
+/// 300 au, and a rogue planet at 1 au/yr was given up on after 100 years
+/// with 186 au still to go, every cell of a sweep at the preset a `?`.
+/// The time is the two-body one of [`approach_of`]; a spec the geometry
+/// refuses (which [`inject`] refuses too) gets the floor.
+pub fn default_max_time(system: &NBodySystem, spec: &ProjectileSpec, floor: f64) -> f64 {
+    match approach_of(system, spec) {
+        Ok(geo) if geo.time_to_periapsis.is_finite() => floor.max(3.0 * geo.time_to_periapsis),
+        _ => floor,
+    }
+}
+
+/// The two-body approach `spec` makes at `system`: the hyperbola about the
+/// system's barycentre and total mass, evaluated at the start distance the
+/// spec gives or the default ([`default_start_distance`]), with where and
+/// when it reaches periapsis and the deflection. [`inject`] starts the
+/// projectile on its state, and what the reports and the GUI's panel
+/// predict for a launch is read off it.
+pub fn approach_of(system: &NBodySystem, spec: &ProjectileSpec) -> Result<ApproachGeometry, ProjectileError> {
+    let mu = system.g * (system.total_mass() + spec.structure.mass());
+    let d = spec.start_distance.unwrap_or_else(|| default_start_distance(system, mu, spec.v_infinity, spec.impact_parameter));
+    approach_geometry(mu, spec.v_infinity, spec.impact_parameter, d, spec.direction, spec.offset_direction)
+}
+
+/// Create the projectile body on its incoming hyperbola
+/// ([`approach_of`]) and a tracker for it. A name already in use gets a
+/// numeric suffix ([`NBodySystem::unique_name`]): a second projectile
+/// launched under the same name must not leave two bodies of one name,
+/// which a saved scenario would refuse to reload.
 pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId, ProjectileTracker), ProjectileError> {
     if system.is_empty() {
         return Err(ProjectileError::EmptySystem);
     }
-    let m_proj = spec.structure.mass();
-    let m_rest = system.total_mass();
-    let mu = system.g * (m_rest + m_proj);
-    let d = spec.start_distance.unwrap_or_else(|| default_start_distance(system, mu, spec.v_infinity, spec.impact_parameter));
-    let (r, v) = hyperbolic_approach_state(mu, spec.v_infinity, spec.impact_parameter, d, spec.direction, spec.offset_direction)?;
+    let geo = approach_of(system, spec)?;
+    let (r, v) = geo.state();
     let com = system.center_of_mass();
     let vcom = system.com_velocity();
     let original_ids = system.ids();
     let body = Body::new(system.unique_name(&spec.name), spec.structure.clone(), com + r, vcom + v).with_kind(BodyKind::Projectile);
     let id = system.add(body);
-    let mut tracker = ProjectileTracker::new(system, id, original_ids, d, spec.v_infinity, spec.direction.normalized());
+    let mut tracker = ProjectileTracker::new(system, id, original_ids, geo.start_distance, spec.v_infinity, spec.direction.normalized());
     tracker.update(system, &[]);
     Ok((id, tracker))
 }
@@ -1076,6 +1108,76 @@ mod tests {
         let (r, v) = hyperbolic_approach_state(1.0, 1.0, 0.0, 10.0, Vec3::X, None).unwrap();
         assert_eq!(r, Vec3::new(-10.0, 0.0, 0.0));
         assert_relative_eq!(v.x, (1.0f64 + 0.2).sqrt(), max_relative = 1e-12);
+    }
+
+    /// The time a run gives a projectile when nothing says: the floor, or
+    /// three flight times to periapsis when the approach takes longer. A
+    /// rogue planet at the Solar System preset starts 300 au out and takes
+    /// some 226 years to come in, so the 100-year floor alone gave up with
+    /// the projectile still approaching, and a sweep at the preset was all
+    /// question marks; at the inner Solar System the approach is a few
+    /// years and the floor stands. An explicit start distance counts, and
+    /// a spec the geometry refuses gets the floor.
+    #[test]
+    fn default_max_time_covers_the_approach_from_the_start_distance() {
+        use crate::units::{AU, YEAR};
+        let built = crate::presets::preset("solar-system").unwrap().build().unwrap();
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-6 * crate::units::M_SUN).unwrap();
+        let spec = ProjectileSpec::new("Rogue", rock.clone(), AU / YEAR, 5.0 * AU);
+        let mu = built.system.g * (built.system.total_mass() + rock.mass());
+        let d = default_start_distance(&built.system, mu, spec.v_infinity, spec.impact_parameter);
+        assert!(d > 290.0 * AU && d < 310.0 * AU, "{} au", d / AU);
+        let t_peri = approach_geometry(mu, spec.v_infinity, spec.impact_parameter, d, spec.direction, None).unwrap().time_to_periapsis;
+        assert!(t_peri > 200.0 * YEAR, "{} yr", t_peri / YEAR);
+        let t = default_max_time(&built.system, &spec, 100.0 * YEAR);
+        assert_relative_eq!(t, 3.0 * t_peri, max_relative = 1e-12);
+        // Started a third as far out, the approach is quicker; from 30 au
+        // it takes some 25 years and the floor stands.
+        let near = default_max_time(&built.system, &spec.clone().with_start_distance(100.0 * AU), 100.0 * YEAR);
+        assert!(near > 100.0 * YEAR && near < 0.5 * t, "{} yr against {} yr", near / YEAR, t / YEAR);
+        assert_eq!(default_max_time(&built.system, &spec.clone().with_start_distance(30.0 * AU), 100.0 * YEAR), 100.0 * YEAR);
+        // A compact system: the floor.
+        let inner = crate::presets::preset("inner-solar-system").unwrap().build().unwrap();
+        let fast = ProjectileSpec::new("p", rock.clone(), 2.0 * AU / YEAR, AU);
+        assert_eq!(default_max_time(&inner.system, &fast, 100.0 * YEAR), 100.0 * YEAR);
+        // Nothing to compute from: the floor.
+        assert_eq!(default_max_time(&built.system, &ProjectileSpec::new("p", rock, 0.0, AU), 100.0 * YEAR), 100.0 * YEAR);
+    }
+
+    /// `approach_of` is the hyperbola `inject` starts a projectile on, from
+    /// the start distance given or the default, about the system's
+    /// barycentre: the body is created at its state exactly, the tracker
+    /// takes its start distance from it, and its time to periapsis is the
+    /// one the two-body problem gives, which the reports quote and the
+    /// default give-up time is taken from. The default start of the
+    /// Solar System preset lies 300 au out, where the approach at 1 au/yr
+    /// takes some 226 years.
+    #[test]
+    fn inject_starts_the_projectile_on_the_approach_it_predicts() {
+        use crate::units::{AU, M_EARTH, YEAR};
+        let built = crate::presets::preset("solar-system").unwrap().build().unwrap();
+        let mut s = built.system;
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, M_EARTH).unwrap();
+        for spec in [
+            ProjectileSpec::new("Rogue", rock.clone(), AU / YEAR, 5.0 * AU).with_direction(Vec3::new(0.3, 1.0, 0.1)),
+            ProjectileSpec::new("Near", rock.clone(), 2.0 * AU / YEAR, 0.0).with_start_distance(40.0 * AU),
+        ] {
+            let geo = approach_of(&s, &spec).unwrap();
+            let mu = s.g * (s.total_mass() + rock.mass());
+            let d = spec.start_distance.unwrap_or_else(|| default_start_distance(&s, mu, spec.v_infinity, spec.impact_parameter));
+            assert_eq!(geo.start_distance, d);
+            assert_relative_eq!(geo.position.norm(), d, max_relative = 1e-12);
+            let (com, vcom) = (s.center_of_mass(), s.com_velocity());
+            let (id, tracker) = inject(&mut s, &spec).unwrap();
+            let b = s.get(id).unwrap();
+            assert_eq!((b.position, b.velocity), (com + geo.position, vcom + geo.velocity));
+            assert_eq!(tracker.start_distance, d);
+            s.remove(id);
+        }
+        let rogue = ProjectileSpec::new("Rogue", rock, AU / YEAR, 5.0 * AU);
+        let geo = approach_of(&s, &rogue).unwrap();
+        assert!(geo.start_distance > 290.0 * AU && geo.start_distance < 310.0 * AU, "{} au", geo.start_distance / AU);
+        assert!((geo.time_to_periapsis / YEAR - 226.0).abs() < 2.0, "{} yr", geo.time_to_periapsis / YEAR);
     }
 
     /// A projectile under a name in use is numbered rather than duplicated:

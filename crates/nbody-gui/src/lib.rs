@@ -646,7 +646,6 @@ impl App {
                     self.p_angle = p.direction.y.atan2(p.direction.x).to_degrees();
                     self.p_side = p.offset_direction.map(|o| Vec3::Z.cross(p.direction).dot(o) >= 0.0).unwrap_or(true);
                     self.p_start = p.start_distance.map(|d| d / self.units.length).unwrap_or(0.0);
-                    self.p_max_time = built.projectile_max_time.map(|t| t / self.units.time).unwrap_or(100.0);
                     self.sweep_b = [0.5 * self.p_b, 1.5 * self.p_b];
                     self.sweep_v = [0.5 * self.p_v_inf, 2.0 * self.p_v_inf];
                 } else {
@@ -662,7 +661,12 @@ impl App {
                 self.new_a = built.system.extent() / self.units.length * 0.5;
                 self.new_around = built.system.most_massive().map(|b| b.id());
                 self.orbit_target = self.new_around;
+                let max_time = built.projectile_max_time;
                 self.sim = Simulation::new(built.system, built.config);
+                // The sweep's "give up after": the scenario's, or long enough
+                // for the slowest, widest approach the panel proposes (see
+                // `default_max_time`), which needs the system in place.
+                self.p_max_time = max_time.unwrap_or_else(|| self.default_max_time()) / self.units.time;
                 self.sim_target = self.sim.system.time;
                 // The new scenario's steps may cost far more than the old
                 // one's: the first frame reads its clock every step.
@@ -1906,6 +1910,50 @@ impl App {
         }
     }
 
+    /// The two-body flight time to periapsis of the launch from infinity
+    /// the panel proposes, from the start distance it gives or the default
+    /// (`projectile::approach_of`); `None` while the panel's numbers make
+    /// no launch.
+    fn approach_time(&self) -> Option<f64> {
+        let spec = self.projectile_spec().ok()?;
+        let t = projectile::approach_of(&self.sim.system, &spec).ok()?.time_to_periapsis;
+        t.is_finite().then_some(t)
+    }
+
+    /// The Launch button for an arrival from infinity: the projectile is
+    /// put on its approach hyperbola, the view is fitted to take it in,
+    /// and the event log says when the two-body problem has it at
+    /// periapsis. The default start lies ten times the system's extent
+    /// out, 300 au at the Solar System, a wait of some ten minutes at the
+    /// preset's speed with the planets a dot in the middle of the view, so
+    /// the log says how long it will be.
+    fn launch_from_infinity(&mut self) {
+        let spec = match self.projectile_spec() {
+            Ok(s) => s,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let arrival = projectile::approach_of(&self.sim.system, &spec).ok().map(|g| g.time_to_periapsis).filter(|t| t.is_finite());
+        match self.sim.inject_projectile(&spec) {
+            Ok(id) => {
+                self.selected = Some(id);
+                self.set_running(true);
+                // A name already in use was given a number.
+                let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_else(|| spec.name.clone());
+                let when = arrival.map(|t| format!(", periapsis in {}", self.fmt_time(t))).unwrap_or_default();
+                self.log_line(format!(
+                    "launched {name} (v∞ = {}, b = {}){when}",
+                    self.fmt_speed(spec.v_infinity),
+                    self.fmt_len(spec.impact_parameter)
+                ));
+                self.fit_view();
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
     fn fmt_point(&self, p: Vec3) -> String {
         let l = self.units.length;
         format!("({}, {}, {}) {}", sig(p.x / l), sig(p.y / l), sig(p.z / l), self.unit_spec.length)
@@ -2004,8 +2052,13 @@ impl App {
             } else {
                 let v = self.p_v_inf * self.units.velocity();
                 let b = self.p_b * self.units.length;
+                // When it gets there from where it will start (the start
+                // distance given, or the default): the wait for the
+                // encounter, minutes of real time at the Solar System's
+                // default speed from its default start 300 au out.
+                let after = self.approach_time().map(|t| format!(" after {}", self.fmt_time(t))).unwrap_or_default();
                 ui.small(format!(
-                    "two-body prediction about the barycentre: periapsis {}, deflection {:.1}°",
+                    "two-body prediction about the barycentre: periapsis {}{after}, deflection {:.1}°",
                     self.fmt_len(orbit::hyperbolic_periapsis(mu, v, b)),
                     orbit::hyperbolic_deflection(mu, v, b.max(1e-300)).to_degrees()
                 ));
@@ -2016,24 +2069,7 @@ impl App {
                 if from_point {
                     self.launch_from_spawn();
                 } else {
-                    match self.projectile_spec() {
-                        Ok(spec) => match self.sim.inject_projectile(&spec) {
-                            Ok(id) => {
-                                self.selected = Some(id);
-                                self.set_running(true);
-                                // A name already in use was given a number.
-                                let name = self.sim.system.get(id).map(|b| b.name.clone()).unwrap_or_else(|| spec.name.clone());
-                                self.log_line(format!(
-                                    "launched {name} (v∞ = {}, b = {})",
-                                    self.fmt_speed(spec.v_infinity),
-                                    self.fmt_len(spec.impact_parameter)
-                                ));
-                                self.fit_view();
-                            }
-                            Err(e) => self.error = Some(e.to_string()),
-                        },
-                        Err(e) => self.error = Some(e),
-                    }
+                    self.launch_from_infinity();
                 }
             }
             if ui.button("Remove projectiles").clicked() {
@@ -2164,6 +2200,25 @@ impl App {
             spec = spec.with_start_distance(self.p_start * u.length);
         }
         Ok(spec)
+    }
+
+    /// How long the panel's sweep gives each cell when the scenario does
+    /// not say, in seconds: 100 time units, or three flight times to
+    /// periapsis of the slowest, widest approach among the panel's launch
+    /// and its default sweep grid when that is longer
+    /// (`projectile::default_max_time`). An ejection is declared only once
+    /// the projectile has gone back out past its start distance, so a sweep
+    /// at the Solar System preset, whose start lies 300 au out, was all
+    /// question marks after a hundred years a cell.
+    fn default_max_time(&self) -> f64 {
+        let floor = 100.0 * self.units.time;
+        let Ok(template) = self.projectile_spec() else { return floor };
+        let u = self.units;
+        let cells = [(self.p_v_inf, self.p_b), (self.sweep_v[0].min(self.sweep_v[1]), self.sweep_b[0].max(self.sweep_b[1]))];
+        cells.into_iter().fold(floor, |longest, (v, b)| {
+            let spec = ProjectileSpec { v_infinity: v * u.velocity(), impact_parameter: b * u.length, ..template.clone() };
+            longest.max(projectile::default_max_time(&self.sim.system, &spec, floor))
+        })
     }
 
     fn run_sweep(&mut self) {
@@ -3447,6 +3502,77 @@ mod tests {
         // Its speeds in the scenario's units, as the rest of the display.
         assert!(last.contains("au/year") && !last.contains("km/s"), "{last}");
         assert_eq!(app.energy_history.len(), samples + steps);
+    }
+
+    /// The sweep's "give up after" starts at a value its cells can reach a
+    /// verdict within: the scenario's own `max_time` where it has one, else
+    /// 100 time units or three flight times to periapsis of the slowest,
+    /// widest approach of the default grid, whichever is longer. At the
+    /// Solar System, whose default start lies 300 au out, a sweep of a
+    /// hundred years a cell was all question marks, the projectile of
+    /// every cell still on its way in when its time ran out.
+    #[test]
+    fn the_sweeps_give_up_time_covers_the_default_grids_slowest_approach() {
+        use nbody_core::units::{AU, YEAR};
+        let mut app = App::new();
+        assert_eq!(app.units.time, YEAR);
+        let (v, b) = (app.sweep_v[0] * app.units.velocity(), app.sweep_b[1] * app.units.length);
+        assert!(v < 0.6 * AU / YEAR && b > 50.0 * AU, "the slowest, widest cell: v∞ = {v}, b = {b}");
+        let template = app.projectile_spec().expect("the panel's launch");
+        let slowest = ProjectileSpec { v_infinity: v, impact_parameter: b, ..template.clone() };
+        let expected = projectile::default_max_time(&app.sim.system, &slowest, 100.0 * YEAR);
+        assert!(expected > 500.0 * YEAR, "{} yr", expected / YEAR);
+        assert!((app.p_max_time * YEAR / expected - 1.0).abs() < 1e-12, "{} yr against {} yr", app.p_max_time, expected / YEAR);
+        // Every cell of the default grid is covered: the fastest, narrowest needs far less.
+        let quickest = ProjectileSpec { v_infinity: app.sweep_v[1] * AU / YEAR, impact_parameter: app.sweep_b[0] * AU, ..template };
+        assert!(projectile::default_max_time(&app.sim.system, &quickest, 100.0 * YEAR) < expected);
+        // A scenario with its own max_time keeps it; a compact system keeps the floor.
+        app.load_scenario(presets::preset("giant-impact").expect("preset"), "Giant impact".into());
+        assert_eq!(app.p_max_time, 40.0);
+        app.load_scenario(presets::preset("inner-solar-system").expect("preset"), "Inner".into());
+        assert_eq!(app.p_max_time, 100.0);
+    }
+
+    /// The projectile panel says when the launch it proposes reaches
+    /// periapsis, and the event log says it of a launch made: the default
+    /// start lies ten times the system's extent out (300 au at the Solar
+    /// System, where the approach at 1 au/yr takes some 230 years, ten
+    /// minutes at the preset's speed), and the panel said only how close
+    /// it would come and by how much it would be turned. The time is the
+    /// two-body one of the hyperbola the projectile is put on, from the
+    /// start distance given or the default.
+    #[test]
+    fn the_panel_says_when_a_launch_reaches_periapsis() {
+        use nbody_core::units::{AU, YEAR};
+        let mut app = App::new();
+        let spec = app.projectile_spec().expect("the panel's launch");
+        let geo = projectile::approach_of(&app.sim.system, &spec).expect("an approach");
+        assert!(geo.start_distance > 290.0 * AU && geo.time_to_periapsis > 150.0 * YEAR, "{geo:?}");
+        assert_eq!(app.approach_time(), Some(geo.time_to_periapsis));
+        let ctx = egui::Context::default();
+        let panel = |app: &mut App| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.projectile_panel(ui));
+            });
+            texts(&out).join("\n")
+        };
+        let expected =
+            format!("periapsis {} after {}, deflection", app.fmt_len(geo.periapsis_distance), app.fmt_time(geo.time_to_periapsis));
+        assert!(panel(&mut app).contains(&expected), "{expected:?} not in {}", panel(&mut app));
+        app.launch_from_infinity();
+        assert!(app.running && app.sim.trackers.len() == 1, "{:?}", app.error);
+        let line = app.log.back().expect("a log line");
+        assert!(
+            line.starts_with("launched Projectile (v∞ = ")
+                && line.ends_with(&format!(", periapsis in {}", app.fmt_time(geo.time_to_periapsis))),
+            "{line}"
+        );
+        // An explicit start distance is the one the time is read from.
+        app.load_scenario(presets::preset("projectile-capture").expect("preset"), "Rogue".into());
+        assert_eq!(app.p_start, 60.0);
+        let t = app.approach_time().expect("an approach");
+        assert!((t / YEAR - 32.0).abs() < 1.0, "{} yr", t / YEAR);
+        assert!(panel(&mut app).contains(&format!(" after {}, deflection", app.fmt_time(t))));
     }
 
     /// Mass units read as names, not as the scenario file's key.

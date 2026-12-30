@@ -264,12 +264,19 @@ impl Simulation {
     /// ([`force::PairStats`]) and no second pass over the pairs is made;
     /// PEFRL, RK4 and the tree fall back to [`force::min_dynamical_time`].
     ///
-    /// An adaptive step is never shorter than [`clock_resolution`] at the
-    /// current time: during a near-singular encounter with `dt_min = 0` (the
-    /// default) `η · t_dyn` can otherwise shrink below the spacing of `f64`
-    /// values around `t`, so that `t + dt == t`: the bodies would move while
-    /// the clock stood still, and loops that run "until the clock reaches
-    /// t_end" would burn steps without getting any closer.
+    /// Neither policy's step is shorter than [`clock_resolution`] at the
+    /// current time. During a near-singular encounter with `dt_min = 0` (the
+    /// default) an adaptive `η · t_dyn` can otherwise shrink below the
+    /// spacing of `f64` values around `t`, so that `t + dt == t`: the bodies
+    /// would move while the clock stood still, and loops that run "until the
+    /// clock reaches t_end" would burn steps without getting any closer. A
+    /// fixed step smaller than that spacing (`dt 1e-20` typed for `1e-2` in
+    /// the shell, a year in) did exactly that: [`run_until`](Self::run_until)
+    /// added nothing to the clock, step after step, and never returned. Such
+    /// a step is taken at the clock's resolution instead, the smallest step
+    /// that moves the clock, so the run creeps on (and `last_dt` says by how
+    /// much) rather than spinning in place for ever; a step the clock can
+    /// resolve, which is every step a run could finish, is taken as given.
     ///
     /// When collisions are on, either policy's step is then shortened to the
     /// time-to-contact of the fastest-closing pair
@@ -294,6 +301,9 @@ impl Simulation {
     pub fn choose_dt(&mut self) -> f64 {
         self.sync_state();
         let dt = match self.config.timestep {
+            // A step of zero or less (which `validate` refuses) or NaN is
+            // left as it is, for `step_toward` to decline.
+            TimestepPolicy::Fixed { dt } if dt > 0.0 => dt.max(clock_resolution(self.system.time)),
             TimestepPolicy::Fixed { dt } => dt,
             TimestepPolicy::Adaptive { eta, dt_min, dt_max } => {
                 let t = match self.pair_stats {
@@ -644,6 +654,40 @@ mod tests {
         assert_eq!(sim.choose_dt(), f64::INFINITY);
         assert_eq!(sim.step(), 0.0);
         assert!(sim.system.bodies()[0].position.is_finite());
+    }
+
+    /// A fixed step smaller than the clock's rounding at the time reached
+    /// (`dt 1e-20` typed in the shell for `1e-2`, a year in) added nothing
+    /// to the clock, step after step, and `run_until` never returned: the
+    /// floor at the clock's resolution applied to adaptive steps alone. It
+    /// applies to a fixed step too now, so every step moves the clock and
+    /// the run ends, exactly at the end of its interval; a step the clock
+    /// can resolve is taken as given, and one of zero is still declined.
+    #[test]
+    fn fixed_steps_below_the_clock_resolution_still_advance_the_clock() {
+        let mut s = sun_earth();
+        s.time = YEAR;
+        let tiny = 1e-20 * YEAR;
+        let cfg = SimulationConfig { timestep: TimestepPolicy::fixed(tiny), collisions: CollisionMode::None, ..Default::default() };
+        let mut sim = Simulation::new(s, cfg);
+        let floor = clock_resolution(YEAR);
+        assert!(tiny < floor && floor < 1e-7, "{floor}");
+        assert_eq!(sim.choose_dt(), floor);
+        assert_eq!(sim.step(), floor);
+        assert!(sim.system.time > YEAR, "the clock moved");
+        assert_eq!(sim.last_dt, floor);
+        let t_end = YEAR + 1e-6;
+        let steps = sim.run_until(t_end);
+        assert_eq!(sim.system.time, t_end);
+        assert!(steps > 10 && steps < 100, "{steps} steps of the clock's resolution over a microsecond");
+        // A step the clock resolves is the step given.
+        sim.set_timestep(TimestepPolicy::fixed(DAY));
+        assert_eq!(sim.choose_dt(), DAY);
+        // A step of zero, which only a hand-made policy can hold, is not
+        // lifted to the resolution: the run stops, as before.
+        sim.set_timestep(TimestepPolicy::fixed(0.0));
+        let t = sim.system.time;
+        assert_eq!((sim.run_until(t + DAY), sim.system.time), (0, t));
     }
 
     /// `g` and `softening` are plain fields (the shell's `softening` command

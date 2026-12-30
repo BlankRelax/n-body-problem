@@ -93,7 +93,7 @@ enum Command {
         /// Start distance from the barycentre (length units).
         #[arg(long)]
         distance: Option<f64>,
-        /// Give up after this much simulated time (time units; default: the scenario projectile's max_time, else 100).
+        /// Give up after this much simulated time (time units; default: the scenario projectile's max_time, else 100 or three times the flight time to periapsis, whichever is longer).
         #[arg(long)]
         max_time: Option<f64>,
         /// Name of the projectile body (default: the scenario projectile's, else "projectile"; a name in use gets a number).
@@ -119,7 +119,7 @@ enum Command {
         /// Geometric spacing for b.
         #[arg(long)]
         log_b: bool,
-        /// Give up on each experiment after this much simulated time (time units; default: the scenario projectile's max_time, else 100).
+        /// Give up on each experiment after this much simulated time (time units; default: the scenario projectile's max_time, else 100 or three times the longest flight time to periapsis in the grid, whichever is longer).
         #[arg(long)]
         max_time: Option<f64>,
         /// Projectile mass (mass units); replaces the scenario's projectile (with --radius, a body of exactly that mass and radius).
@@ -375,15 +375,15 @@ fn cmd_projectile(
     // The shell's messages speak its own syntax (`mass=<m>`); name the flags.
     let spec =
         shell.projectile_from_args(&kv).context("on the command line the projectile is given with --v-inf, --b and --mass or --radius")?;
-    let max_time =
-        positive_time(max_time, "--max-time")?.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
+    let max_time = positive_time(max_time, "--max-time")?
+        .map(|t| t * u.sys.time)
+        .or(shell.projectile_max_time)
+        .unwrap_or_else(|| shell.default_max_time(&spec, [(&spec.v_infinity, &spec.impact_parameter)]));
 
     println!("== {} ==", shell.name);
     if !shell.scenario.description.is_empty() {
         println!("{}", shell.scenario.description);
     }
-    let m_total = shell.sim.system.total_mass();
-    let mu = shell.sim.system.g * (m_total + spec.structure.mass());
     println!(
         "projectile {}: mass {}, radius {}, v_inf = {}, b = {}",
         spec.name,
@@ -392,11 +392,9 @@ fn cmd_projectile(
         u.speed(spec.v_infinity),
         u.len(spec.impact_parameter)
     );
-    println!(
-        "two-body expectation about the barycentre: periapsis {}, deflection {:.2}°",
-        u.len(orbit::hyperbolic_periapsis(mu, spec.v_infinity, spec.impact_parameter)),
-        orbit::hyperbolic_deflection(mu, spec.v_infinity, spec.impact_parameter.max(1e-300)).to_degrees()
-    );
+    // The same hyperbola the projectile is put on, so the time is the one
+    // the run below will take to its closest approach.
+    println!("{}", report::approach_line(&nbody_core::projectile::approach_of(&shell.sim.system, &spec)?, &u));
     let id = shell.sim.inject_projectile(&spec)?;
     {
         let b = shell.sim.system.get(id).unwrap();
@@ -466,8 +464,10 @@ fn cmd_sweep(
     let template = shell.projectile_template(&kv).context("on the command line the sweep's projectile is given with --mass or --radius")?;
     let bs: Vec<f64> = repl::parse_range(b, log_b)?.into_iter().map(|x| x * u.sys.length).collect();
     let vs: Vec<f64> = repl::parse_range(v_inf, false)?.into_iter().map(|x| x * u.sys.velocity()).collect();
-    let max_time =
-        positive_time(max_time, "--max-time")?.map(|t| t * u.sys.time).or(shell.projectile_max_time).unwrap_or(100.0 * u.sys.time);
+    let max_time = positive_time(max_time, "--max-time")?
+        .map(|t| t * u.sys.time)
+        .or(shell.projectile_max_time)
+        .unwrap_or_else(|| shell.default_sweep_max_time(&template, &bs, &vs));
     println!("== {} == sweep of {} × {} projectile experiments, max {} each", shell.name, vs.len(), bs.len(), u.time(max_time));
     let result = shell.run_sweep(&template, &bs, &vs, max_time);
     print!("{}", shell.sweep_report(&result));
@@ -731,6 +731,49 @@ mod tests {
         for line in lines {
             assert_eq!(fields(line).len(), 8, "{line}");
         }
+    }
+
+    /// `nbody projectile` and `nbody sweep` without `--max-time`, at a
+    /// scenario without a `[projectile]`, give the projectile 100 time
+    /// units or three flight times to periapsis, whichever is longer. At
+    /// the Solar System the default start lies 300 au out, and a hundred
+    /// years ended with the projectile still approaching ("no verdict
+    /// within 100 year; increase --max-time", 186 au still to go for a
+    /// rogue planet at 1 au/yr), every cell of a sweep a `?`; the derived
+    /// time sees the flight through to its verdict. A compact system keeps
+    /// the hundred units, and a sweep takes the longest its cells need.
+    #[test]
+    fn projectile_runs_default_to_the_time_their_approach_needs() {
+        use nbody_core::projectile::ProjectileSpec;
+        use nbody_core::units::{AU, YEAR};
+        let shell = open("solar-system").unwrap();
+        let kv: HashMap<String, String> =
+            [("vinf", "4"), ("b", "5"), ("mass", "1e-6")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let spec = shell.projectile_from_args(&kv).unwrap();
+        let max_time = shell.default_max_time(&spec, [(&spec.v_infinity, &spec.impact_parameter)]);
+        let mu = shell.sim.system.g * (shell.sim.system.total_mass() + spec.structure.mass());
+        let d = nbody_core::projectile::default_start_distance(&shell.sim.system, mu, spec.v_infinity, spec.impact_parameter);
+        let t_peri = nbody_core::projectile::approach_geometry(mu, spec.v_infinity, spec.impact_parameter, d, spec.direction, None)
+            .unwrap()
+            .time_to_periapsis;
+        assert!(d > 290.0 * AU && 2.0 * t_peri > 100.0 * YEAR, "the old default gave up on the way in: {} yr", t_peri / YEAR);
+        assert!((max_time / (3.0 * t_peri) - 1.0).abs() < 1e-12, "{} yr", max_time / YEAR);
+        let mut sim = Simulation::new(shell.sim.system.clone(), shell.sim.config().clone());
+        sim.inject_projectile(&spec).unwrap();
+        let outcome = sim.run_projectile(max_time);
+        assert!(outcome.is_terminal(), "{outcome:?} after {} yr", sim.system.time / YEAR);
+        assert!(sim.system.time > 100.0 * YEAR && sim.system.time < max_time, "{} yr", sim.system.time / YEAR);
+        // A sweep is given what its slowest, widest cell needs.
+        let bs = [3.0 * AU, 60.0 * AU];
+        let vs = [0.5 * AU / YEAR, 2.0 * AU / YEAR];
+        let widest = ProjectileSpec { v_infinity: vs[0], impact_parameter: bs[1], ..spec.clone() };
+        let per_cell = shell.default_max_time(&widest, [(&widest.v_infinity, &widest.impact_parameter)]);
+        assert!(per_cell > max_time);
+        assert_eq!(shell.default_sweep_max_time(&spec, &bs, &vs), per_cell);
+        // A compact system: the hundred units stand.
+        let inner = open("inner-solar-system").unwrap();
+        let quick = inner.projectile_from_args(&kv).unwrap();
+        assert_eq!(inner.default_max_time(&quick, [(&quick.v_infinity, &quick.impact_parameter)]), 100.0 * YEAR);
     }
 
     /// The JSON a sweep writes is in the scenario's units, like the console

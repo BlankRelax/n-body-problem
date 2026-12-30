@@ -209,8 +209,11 @@ starts the projectile *exactly on that hyperbola* at a chosen distance
 (default: at least ten times the system's extent, and always well outside
 the predicted periapsis and the impact parameter) rather than guessing a
 launch velocity. The two-body prediction for the closest approach
-`q = sqrt(a² + b²) − a` with `a = GM/v∞²` and the Rutherford deflection
-angle `2 atan(GM/(b v∞²))` are printed for comparison.
+`q = sqrt(a² + b²) − a` with `a = GM/v∞²`, the flight time to it from the
+start (the hyperbolic Kepler equation) and the Rutherford deflection angle
+`2 atan(GM/(b v∞²))` are printed for comparison; the time says how far to
+run to see the encounter, and the run is given three of it before it gives
+up when nothing else says.
 
 A single star cannot capture anything: energy conservation sends the
 visitor back out with the same `v∞`. Capture needs a planet to absorb
@@ -473,8 +476,9 @@ save my_system.toml
   scroll sideways to any row that still will not fit.
 * **Right panel:** projectile mode. Either an arrival from infinity (set
   `v∞`, `b`, mass, material, approach direction and which side of the
-  system to pass on; the two-body periapsis and deflection are predicted
-  live; a scenario's own projectile is fired as the scenario builds it,
+  system to pass on; the two-body periapsis, when it is reached from the
+  start and the deflection are predicted live, and the event log says when
+  a launch made comes in; a scenario's own projectile is fired as the scenario builds it,
   layers and radius and all, rescaled if its mass is changed, until
   another material makes it a uniform sphere) or, with "aim by clicking"
   ticked, a launch from a point you click on the view: drag from there to
@@ -560,7 +564,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 197 unit tests and a doctest, among them:
+`cargo test --workspace` runs 204 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -689,14 +693,32 @@ feature.
   and 7.5 au after later passes by Jupiter, and a rock lobbed up from a
   body below the escape speed, bound from the start, is reported merged
   when it falls back.
+* **A projectile is given the time its approach needs.** `nbody
+  projectile`, `nbody sweep`, the shell's `sweep` and the GUI's sweep,
+  told no time to give up after by the command or the scenario, allowed
+  100 time units; the default start lies ten times the system's extent
+  out, 300 au for the Solar System preset, and an ejection is declared
+  only once the projectile has gone back out past it, so a rogue planet
+  at 1 au/yr was given up on after 100 years with 186 au still to go and
+  every cell of a sweep at the preset was a `?`. The default is now the
+  longer of those 100 units and three times the analytic flight time to
+  periapsis (in, past and out again take two), for a sweep the longest
+  any of its cells needs, and the GUI's "give up after" starts at the
+  value its default grid's slowest, widest cell needs; a scenario's own
+  `max_time`, a `--max-time` or a `maxtime=` still rule.
 * **Sweep percentages** weight each sampled `b` by its annulus within the
   swept range, whichever way round the range is given; a sweep run on the
   thread pool gives each cell the outcome that cell's experiment gives run
   alone, and reports its progress once per experiment, in order.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
-* **Adaptive steps always advance the clock**, even in a head-on fall with
-  no lower bound on Δt, and inverted or non-positive step settings are
+* **Every step advances the clock**: an adaptive one even in a head-on
+  fall with no lower bound on Δt, and a fixed one smaller than the clock's
+  rounding at the time reached (`dt 1e-20` typed for `1e-2` a year in),
+  which added nothing to the clock, step after step, so that `run` never
+  returned; it is taken at the clock's resolution instead, the smallest
+  step that moves the clock, which the GUI's `last dt` then shows.
+  Inverted or non-positive step settings are
   rejected with an error rather than a panic. After `G` or the softening
   changes, every integrator steps exactly as a fresh run would. With no
   `dt_max`, one body (or `G = 0`) leaves the step unbounded: `run` takes
@@ -858,7 +880,13 @@ feature.
   left edge of a phone's, and a projectile deleted with the Delete key or
   the editor's button takes its tracker with it, as "Clear all" takes
   them all, where the projectile panel went on reporting the flight of a
-  body that was gone, approaching and then undetermined, and the energy
+  body that was gone, approaching and then undetermined, the projectile
+  panel says when the launch it proposes reaches periapsis and the event
+  log says it of a launch made (the two-body flight time from the start
+  distance given or the default: 226 years from the Solar System's 300 au,
+  32 from the rogue planet's 60), where a launch at the Solar System
+  showed a dot and a far-off projectile with nothing said of the ten
+  minutes' wait at the preset's speed, and the energy
   sparkline, 300 points wide where the bottom panel has room, takes two
   fifths of a phone's, where it left the event log some 60 points and a
   word a line, and the top bar keeps every control inside a window of
