@@ -382,8 +382,6 @@ fn cmd_projectile(
     if !shell.scenario.description.is_empty() {
         println!("{}", shell.scenario.description);
     }
-    let m_total = shell.sim.system.total_mass();
-    let mu = shell.sim.system.g * (m_total + spec.structure.mass());
     println!(
         "projectile {}: mass {}, radius {}, v_inf = {}, b = {}",
         spec.name,
@@ -392,11 +390,9 @@ fn cmd_projectile(
         u.speed(spec.v_infinity),
         u.len(spec.impact_parameter)
     );
-    println!(
-        "two-body expectation about the barycentre: periapsis {}, deflection {:.2}°",
-        u.len(orbit::hyperbolic_periapsis(mu, spec.v_infinity, spec.impact_parameter)),
-        orbit::hyperbolic_deflection(mu, spec.v_infinity, spec.impact_parameter.max(1e-300)).to_degrees()
-    );
+    // The same hyperbola the projectile is put on, so the time is the one
+    // the run below will take to its closest approach.
+    println!("{}", report::approach_line(&nbody_core::projectile::approach_of(&shell.sim.system, &spec)?, &u));
     let id = shell.sim.inject_projectile(&spec)?;
     {
         let b = shell.sim.system.get(id).unwrap();

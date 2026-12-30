@@ -564,6 +564,9 @@ impl Shell {
             "projectile" => {
                 let (_, kv) = parse_kv(args);
                 let spec = self.projectile_from_args(&kv)?;
+                // Read before the launch, which it describes: how far to
+                // `run` to see the encounter.
+                let geo = projectile::approach_of(&self.sim.system, &spec)?;
                 let id = self.sim.inject_projectile(&spec)?;
                 let b = self.sim.system.get(id).unwrap();
                 println!(
@@ -575,6 +578,7 @@ impl Shell {
                     self.units.speed(spec.v_infinity),
                     self.units.len(spec.impact_parameter)
                 );
+                println!("{}", report::approach_line(&geo, &self.units));
                 self.projectile = Some(spec);
             }
             "outcome" => {
@@ -1064,6 +1068,40 @@ mod tests {
         let b = sh.sim.system.find("Snowball").unwrap();
         assert_eq!(b.structure().surface_material().name(), "rock", "and nothing was applied first");
         assert!(sh.execute("add Nothing material=ice").is_err(), "a body needs a mass or a radius");
+    }
+
+    /// A launch is described by the two-body problem it is put on: how
+    /// close it comes to the barycentre, when, and by how much it is
+    /// turned, so the user knows how far to `run` to see the encounter
+    /// (`nbody projectile` prints the same line before its run). The
+    /// time is the flight time from the start distance, the preset's 60 au
+    /// for the rogue planet, 32 years; the Rutherford angle for the comet.
+    #[test]
+    fn a_launch_is_described_by_its_two_body_approach() {
+        use nbody_core::units::{AU, YEAR};
+        let sh = shell("projectile-capture");
+        let spec = sh.projectile.clone().unwrap();
+        let geo = projectile::approach_of(&sh.sim.system, &spec).unwrap();
+        assert_eq!(geo.start_distance, 60.0 * AU);
+        assert!((geo.time_to_periapsis / YEAR - 32.0).abs() < 1.0, "{} yr", geo.time_to_periapsis / YEAR);
+        let line = report::approach_line(&geo, &sh.units);
+        assert_eq!(
+            line,
+            format!(
+                "two-body expectation about the barycentre: periapsis {} after {}, deflection {:.2}°",
+                sh.units.len(geo.periapsis_distance),
+                sh.units.time(geo.time_to_periapsis),
+                geo.deflection.to_degrees()
+            )
+        );
+        assert!(line.contains(" au after ") && line.contains(" year, deflection "), "{line}");
+        let sh = shell("projectile-flyby");
+        let spec = sh.projectile.clone().unwrap();
+        let geo = projectile::approach_of(&sh.sim.system, &spec).unwrap();
+        let mu = sh.sim.system.g * (sh.sim.system.total_mass() + spec.structure.mass());
+        let rutherford = nbody_core::orbit::hyperbolic_deflection(mu, spec.v_infinity, spec.impact_parameter);
+        assert!((geo.deflection / rutherford - 1.0).abs() < 1e-12);
+        assert!(report::approach_line(&geo, &sh.units).ends_with(&format!("deflection {:.2}°", rutherford.to_degrees())));
     }
 
     /// `projectile material=ice` on a scenario with a `[projectile]` fires

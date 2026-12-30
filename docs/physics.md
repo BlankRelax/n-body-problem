@@ -375,7 +375,13 @@ direction onto the requested approach direction and the asymptote's offset
 Kepler equation then gives the flight time to periapsis
 (`approach_geometry`), which `presets::projectile_capture_with_lag` uses to
 phase Jupiter so that it is at a chosen angle from the periapsis point when
-the projectile arrives.
+the projectile arrives. `approach_of` is that geometry for a projectile
+spec at a system, from the start distance given or the default
+(`default_start_distance`: ten times the system's extent, a hundred times
+the largest radius, three times the periapsis and the impact parameter,
+whichever is largest); `inject` starts the projectile on its state, the
+reports and the GUI's panel quote its periapsis, flight time and
+deflection.
 
 **Why capture needs a third body.** In the two-body problem energy is
 conserved along the hyperbola, so a body arriving with `v∞ > 0` leaves with

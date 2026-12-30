@@ -2,7 +2,7 @@
 
 use nbody_core::body::Body;
 use nbody_core::orbit;
-use nbody_core::projectile::{Outcome, Phase, ProjectileTracker};
+use nbody_core::projectile::{ApproachGeometry, Outcome, Phase, ProjectileTracker};
 use nbody_core::scenario::UnitSpec;
 use nbody_core::simulation::{Simulation, TimestepPolicy};
 use nbody_core::system::NBodySystem;
@@ -301,6 +301,19 @@ pub fn status(sim: &mut Simulation, u: &Units) -> String {
         let _ = writeln!(out, "orbital angular momentum changed by collisions: |ΔL| = {dl:.4e} kg m^2/s");
     }
     out
+}
+
+/// What the two-body problem says a launch from infinity will do: how
+/// close to the barycentre it comes, when it gets there from where it
+/// starts, and by how much it is turned. The time is what to `run` for to
+/// see the encounter, and what the default give-up time is taken from.
+pub fn approach_line(geo: &ApproachGeometry, u: &Units) -> String {
+    format!(
+        "two-body expectation about the barycentre: periapsis {} after {}, deflection {:.2}°",
+        u.len(geo.periapsis_distance),
+        u.time(geo.time_to_periapsis),
+        geo.deflection.to_degrees()
+    )
 }
 
 pub fn outcome_label(o: &Outcome, u: &Units) -> String {
