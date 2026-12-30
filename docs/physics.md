@@ -94,7 +94,13 @@ The step is clamped to `[dt_min, dt_max]` and, whatever `dt_min` says, never
 falls below `4 ε_mach |t|` (`simulation::clock_resolution`): in a near
 head-on encounter with `dt_min = 0` the formula can otherwise ask for steps
 smaller than the spacing of floating-point numbers around the current time,
-so that `t + Δt == t` and the bodies move while the clock stands still.
+so that `t + Δt == t` and the bodies move while the clock stands still. A
+fixed step has the same floor: one smaller than that spacing (`dt 1e-20`
+typed for `1e-2` in the shell, a year in) added nothing to the clock, step
+after step, and `run_until` never returned; it is taken at the clock's
+resolution instead, so the run creeps on at the smallest step the clock
+can show (`last_dt`) rather than spinning in place
+(`fixed_steps_below_the_clock_resolution_still_advance_the_clock`).
 Scenario files, `nbody run --dt` and the shell's `dt` / `adaptive` commands
 reject non-positive steps and `dt_min > dt_max` with an error
 (`TimestepPolicy::validate`). An infinite `dt_max` is allowed (it is the

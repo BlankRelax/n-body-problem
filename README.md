@@ -560,7 +560,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 197 unit tests and a doctest, among them:
+`cargo test --workspace` runs 198 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -695,8 +695,13 @@ feature.
   alone, and reports its progress once per experiment, in order.
 * The figure-eight choreography returns to its initial state after one
   period; the Plummer sampler produces a cluster in virial equilibrium.
-* **Adaptive steps always advance the clock**, even in a head-on fall with
-  no lower bound on Δt, and inverted or non-positive step settings are
+* **Every step advances the clock**: an adaptive one even in a head-on
+  fall with no lower bound on Δt, and a fixed one smaller than the clock's
+  rounding at the time reached (`dt 1e-20` typed for `1e-2` a year in),
+  which added nothing to the clock, step after step, so that `run` never
+  returned; it is taken at the clock's resolution instead, the smallest
+  step that moves the clock, which the GUI's `last dt` then shows.
+  Inverted or non-positive step settings are
   rejected with an error rather than a panic. After `G` or the softening
   changes, every integrator steps exactly as a fresh run would. With no
   `dt_max`, one body (or `G = 0`) leaves the step unbounded: `run` takes
