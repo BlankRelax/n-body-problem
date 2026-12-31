@@ -491,12 +491,9 @@ impl Scenario {
             }
         };
         timestep.validate().map_err(ScenarioError::Simulation)?;
-        let config = SimulationConfig {
-            integrator: self.simulation.integrator,
-            timestep,
-            force: parse_force(&self.simulation.force, self.simulation.theta)?,
-            collisions: self.simulation.collisions,
-        };
+        let force = parse_force(&self.simulation.force, self.simulation.theta)?;
+        force.validate().map_err(ScenarioError::Simulation)?;
+        let config = SimulationConfig { integrator: self.simulation.integrator, timestep, force, collisions: self.simulation.collisions };
 
         let (projectile, projectile_max_time) = match &self.projectile {
             Some(p) => {
@@ -801,6 +798,44 @@ velocity = [0, 1, 0]
         assert_relative_eq!(built.config.timestep.nominal_dt(), expected, max_relative = 1e-12);
     }
 
+    /// A hyperbolic orbit given by its mean anomaly is placed by the
+    /// hyperbolic Kepler equation, whose solver started from `M/(e − 1)`
+    /// and ran away near `e = 1`: this comet, on a pass of `e = 1.001` with
+    /// a periapsis of 0.001 au and a mean anomaly of −30° (a negative one
+    /// is before periapsis), is 1.18 au out on its way in, and was put on
+    /// its asymptote (or refused as beyond it) instead, with NaN where
+    /// `sinh` of the start overflowed. The state built must have the
+    /// elements the table gives.
+    #[test]
+    fn a_near_parabolic_hyperbolic_orbit_is_placed_by_its_mean_anomaly() {
+        let text = r#"
+[units]
+length = "au"
+mass = "solar"
+time = "year"
+[[bodies]]
+name = "Sun"
+mass = 1.0
+[[bodies]]
+name = "Comet"
+mass = 1e-12
+orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
+"#;
+        let built = Scenario::from_toml(text).unwrap().build().unwrap();
+        let (sun, comet) = (built.system.find("Sun").unwrap(), built.system.find("Comet").unwrap());
+        let (r, v) = (comet.position - sun.position, comet.velocity - sun.velocity);
+        assert!(r.is_finite() && v.is_finite(), "{r} {v}");
+        assert_relative_eq!(r.norm() / AU, 1.181_691_471_204_6, max_relative = 1e-9);
+        assert!(r.dot(v) < 0.0, "on its way in");
+        let mu = built.system.g * (sun.mass() + comet.mass());
+        let el = orbit::elements_from_state(mu, r, v);
+        assert_eq!(el.kind, orbit::OrbitKind::Hyperbolic);
+        assert_relative_eq!(el.elements.a, -AU, max_relative = 1e-9);
+        assert_relative_eq!(el.elements.e, 1.001, max_relative = 1e-9);
+        assert_relative_eq!(el.periapsis, 0.001 * AU, max_relative = 1e-6);
+        assert_relative_eq!(el.elements.true_anomaly.to_degrees(), 360.0 - 175.795_994_874, max_relative = 1e-9);
+    }
+
     /// `dt` and `[simulation.adaptive]` are alternatives. A file that gave
     /// both was run with the adaptive step and its `dt` ignored, so a step
     /// edited in such a file changed nothing; it is refused when it is
@@ -820,8 +855,12 @@ velocity = [0, 1, 0]
     /// A number that means nothing is refused when the scenario is built,
     /// not reinterpreted: a negative `softening` acted as its absolute value
     /// (the force law squares it) and a snapshot wrote the minus sign back,
-    /// and a `duration` or `max_time` of zero or less ran nothing while the
-    /// run reported itself done. Zero softening and positive times build.
+    /// a `duration` or `max_time` of zero or less ran nothing while the
+    /// run reported itself done, and a Barnes–Hut `theta` that is negative
+    /// (squared by the acceptance test, so −0.5 acted as 0.5), NaN (every
+    /// node opened) or infinite (every node accepted) ran the tree as
+    /// something else. Zero softening, positive times and a `theta` of
+    /// zero or more build, and direct summation has no angle to check.
     #[test]
     fn meaningless_numbers_are_refused() {
         let base = Scenario::from_toml(SAMPLE).unwrap();
@@ -848,6 +887,24 @@ velocity = [0, 1, 0]
         .unwrap();
         assert_relative_eq!(ok.system.softening, 0.01 * AU, max_relative = 1e-12);
         assert!(built(&|sc| sc.simulation.softening = 0.0).is_ok());
+        for bad in [-0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            let e = built(&|sc| {
+                sc.simulation.force = "barnes_hut".into();
+                sc.simulation.theta = bad;
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(e.contains("theta") && e.contains("non-negative finite"), "{bad}: {e}");
+            assert!(built(&|sc| sc.simulation.theta = bad).is_ok(), "{bad}: direct summation has no angle to check");
+        }
+        for good in [0.0, 0.5, 2.0] {
+            let ok = built(&|sc| {
+                sc.simulation.force = "barnes_hut".into();
+                sc.simulation.theta = good;
+            })
+            .unwrap();
+            assert_eq!(ok.config.force, ForceMethod::BarnesHut { theta: good });
+        }
     }
 
     /// A misspelt key is refused by name instead of silently falling back

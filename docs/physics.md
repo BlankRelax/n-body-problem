@@ -184,7 +184,13 @@ would feel its own mass (the test
 thousand times heavier in opposite corners of the root cube at `θ = 0.7`).
 Cost is `O(N log N)` with a controllable error: with `θ = 0.5` the RMS
 relative force error on a random cloud is ~1e-2, with `θ = 0` the result is
-identical to direct summation (tested). Each body's traversal only reads the
+identical to direct summation (tested). An opening angle that is negative,
+NaN or infinite is refused when a scenario is built or the shell's `force
+bh,theta` is given (`ForceMethod::validate`): the criterion squares `θ`, so
+a negative one acted as its absolute value while every report and saved
+file carried the sign, NaN opened every node and infinity accepted every
+node the body itself does not lie in, each without a word. Each body's
+traversal only reads the
 finished tree, so native builds with the crate's `parallel` feature (the CLI)
 spread the traversal of 256 or more bodies over a thread pool, each thread
 with its own stack; a body's terms are summed in the same order on any
@@ -310,7 +316,23 @@ period of twice the fall time, not on a parabola; only an energy that
 vanishes against `μ/r` is parabolic, and the apoapsis is taken as
 `a(1 + e)`, which the radial ellipse has where `p/(1 − e)` is 0/0. Kepler's
 equation is solved by Newton iteration in both the elliptic (`E − e sin E =
-M`) and hyperbolic (`e sinh H − H = M`) forms. Scale lengths provided:
+M`) and hyperbolic (`e sinh H − H = M`) forms. The elliptic iteration starts
+at `E = π` for `e ≥ 0.8`, from which it converges for every `e < 1`. The
+hyperbolic one starts at the smallest of three upper bounds on the root,
+`M/(e − 1)` (from `e sinh H − H ≥ (e − 1) H`, tight for an `e` well above
+one), `(6M/e)^{1/3}` (from `e sinh H − H ≥ e H³/6`, tight while `H` is
+small) and `asinh(M/e) + ln 2` (tight for a large `M`): `f(H) = e sinh H −
+H − M` is increasing and convex for `H > 0`, so from there every Newton
+step is smaller than the last and the iteration stops when a step no
+longer shrinks. The first bound was the only start it used before, for
+`|M| ≤ 1`, and it grows without bound as `e → 1`: at `e = 1 + 10⁻⁹` and
+`M = 0.5` it is 500, from which the steps crept down by about one per
+iteration and ran out far from the root, and at `M = 0.9` it is 900, where
+`sinh` overflows and the iteration ended in NaN, so a near-parabolic comet
+given by its mean anomaly in a scenario file was placed on its asymptote
+or at NaN (`hyperbolic_kepler_equation_is_solved_near_the_parabolic_limit`,
+`a_near_parabolic_hyperbolic_orbit_is_placed_by_its_mean_anomaly`). Scale
+lengths provided:
 
 * Hill radius `a(1−e)(m/3M)^{1/3}`, that is `q (m/3M)^{1/3}` at the periapsis
   `q`, the form (`hill_radius_at`) the reports use so that a hyperbolic or
@@ -366,16 +388,30 @@ the incoming leg is a two-body hyperbola with
 a = μ/v∞²,   e = sqrt(1 + b²/a²),   p = b²/a,   q = p/(1+e)
 ```
 
-`hyperbolic_approach_state` evaluates it at the chosen start distance `d`:
-the true anomaly from `r = p/(1 + e cos ν)` on the incoming branch, the
-velocity from the vis-viva relations `v_r = sqrt(μ/p) e sin ν`,
-`v_⊥ = sqrt(μ/p)(1 + e cos ν)`, and a rotation that maps the asymptote
-direction onto the requested approach direction and the asymptote's offset
-`r_⊥ = v̂ × h / |v|` onto the requested offset direction. The hyperbolic
-Kepler equation then gives the flight time to periapsis
-(`approach_geometry`), which `presets::projectile_capture_with_lag` uses to
-phase Jupiter so that it is at a chosen angle from the periapsis point when
-the projectile arrives. `approach_of` is that geometry for a projectile
+`approach_geometry` evaluates it at the chosen start distance `d` on the
+incoming branch: `e cos ν` from the conic equation `r = p/(1 + e cos ν)`,
+`e sin ν` as the root of `e² − (p/d − 1)² = (e − 1 + p/d)(e + 1 − p/d)`,
+the velocity from the two integrals of the motion (the angular momentum
+`b v∞` gives the transverse speed `b v∞ / d`, the energy `½ v∞²` the speed),
+and a rotation that maps the asymptote direction onto the requested
+approach direction and the asymptote's offset `r_⊥ = v̂ × h / |v|` onto the
+requested offset direction. The hyperbolic Kepler equation then gives the
+flight time to periapsis, with the anomaly taken from `r = a(e cosh H − 1)`
+as `cosh H − 1 = (d − q)/(a e)`, which `presets::projectile_capture_with_lag`
+uses to phase Jupiter so that it is at a chosen angle from the periapsis
+point when the projectile arrives. Each of those forms is chosen to stay
+exact as `b → 0`, where the hyperbola closes up on a straight fall and
+`e − 1` (taken as `(b/a)²/(1 + e)`), `1 + e cos ν` and `sqrt(μ/p)` are lost
+or infinite: evaluated the usual way, a projectile aimed within 1e-6 au of
+the Sun's centre at 1 au/yr (`b` of 2.5e-8 `a`) started with its energy
+23% and its angular momentum 31% off, bound from 4e-7 au (1e-8 `a`) down,
+and its flight time read as half the true one, or as zero, so the run was
+given the 100-unit floor rather than three flight times. A head-on shot is
+the same formulas' limit, the radial fall's time in closed form where
+Simpson's rule gave it to a few parts in a million, and with `μ = 0` the
+path is the straight line `e → ∞` leaves
+(`a_nearly_head_on_approach_keeps_its_energy_angular_momentum_and_time`).
+`approach_of` is that geometry for a projectile
 spec at a system, from the start distance given or the default
 (`default_start_distance`: ten times the system's extent, a hundred times
 the largest radius, three times the periapsis and the impact parameter,

@@ -308,7 +308,8 @@ both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
 `radius`, `material` or `core` they already fix, a `core` without both
 the `mass` and the `radius` the two-layer fit needs, a negative
-`softening`, or a `duration` or `max_time` that is not positive. The unit names in
+`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, or a
+`duration` or `max_time` that is not positive. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -487,7 +488,9 @@ save my_system.toml
   injects it and runs; the verdict (captured / bound, ejected / escaped,
   merged), closest approach, closest miss distance, energy history and
   any displaced bodies update as it flies. The outcome sweep runs a grid
-  of from-infinity experiments on a copy of the system.
+  of from-infinity experiments on a copy of the system; its "give up
+  after" must be a positive time, as the shell's `sweep` requires of
+  `maxtime`.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
   of energy / momentum / angular momentum, a warning, while the run is
   on, when the speed asks for more steps than a frame's 30 ms can take
@@ -564,7 +567,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 204 unit tests and a doctest, among them:
+`cargo test --workspace` runs 211 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -586,7 +589,15 @@ feature.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
-  both forms of Kepler's equation to 1e-12. A body released from rest is
+  both forms of Kepler's equation to 1e-12, the hyperbolic one at every
+  eccentricity from one up and every mean anomaly from 1e-300 to 1e100: its
+  Newton iteration started from `M/(e − 1)`, which grows without bound as
+  `e → 1`, so a near-parabolic comet given by its mean anomaly (`e =
+  1.001`, 30° before periapsis, 1.18 au out on its way in) was placed on
+  its asymptote, or at NaN where `sinh` of a start of 900 overflowed; it
+  starts from the
+  smallest of three bounds on the root now and solves the equation in a
+  handful of steps. A body released from rest is
   reported on the radial ellipse it falls along, `a = r/2` with its
   apoapsis where the body starts and a period of twice the fall time,
   bound as its energy says: the conic is told by the sign of the energy,
@@ -609,10 +620,19 @@ feature.
   of the integrated linearised motion to 0.1 % and reach the small-μ
   limits (2.508 n at L1 and L2, `sqrt(21μ/8) n` at L3).
 * **Hyperbolic injection** has exactly the requested energy and angular
-  momentum; the analytic time and point of periapsis agree with a numerical
-  integration; a single-body flyby is classified *ejected* with the Rutherford
-  deflection angle to 0.2 %; a head-on shot *merges* with exact mass
-  conservation.
+  momentum, at every impact parameter down to zero: the hyperbola is
+  evaluated in forms that stay exact as `b → 0`, where it closes up on a
+  straight fall and `e − 1` and `1 + e cos ν` become differences of nearly
+  equal numbers, through which a rogue planet aimed at the Sun within
+  1e-6 au at 1 au/yr started with its energy 23 % and its angular momentum
+  31 % off, bound from 4e-7 au down, and its flight time to periapsis read
+  as half the true 225 years, or as zero, so the run was given the 100-year
+  floor rather than three flight times; a head-on shot is the same formulas'
+  limit, with the fall time in closed form, and a start distance that is
+  not positive is refused by name. The analytic time and point of
+  periapsis agree with a numerical integration; a single-body flyby is
+  classified *ejected* with the Rutherford deflection angle to 0.2 %; a
+  head-on shot *merges* with exact mass conservation.
 * **Collision laws:** merger conserves mass and momentum and changes the
   energy by exactly `−½μv² + G m₁m₂/d` and the orbital angular momentum by
   `−μ r × v` (booked, like the energy, so an off-centre merger leaves no
@@ -659,9 +679,13 @@ feature.
   is), where the core was dropped without a word and a uniform ball of
   the mass and radius made instead. A negative `softening`, which the
   force law squared into its absolute value while a snapshot wrote the
-  sign back, and a `duration` or `max_time` of zero or less, which ran
-  nothing and reported the run done, are refused when the file is built,
-  as `nbody run --duration` and `--max-time` refuse such a value.
+  sign back, a `duration` or `max_time` of zero or less, which ran
+  nothing and reported the run done, and a Barnes–Hut `theta` that is
+  negative (squared by the acceptance test too, so −0.5 ran as 0.5), NaN
+  (every node opened) or infinite (every node accepted), are refused when
+  the file is built, as `nbody run --duration` and `--max-time` refuse
+  such a value and the shell's `force bh,theta` refuses such an angle;
+  `theta = 0`, exact summation through the tree, is allowed.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -762,11 +786,13 @@ feature.
   empty picks its step from the bodies added (a thousandth of a year once
   the Earth orbits the Sun, Mercury's thousandth once it is added) until
   `dt` or `adaptive` is given, and `step` refuses an adaptive step that
-  nothing bounds, saying why; `run` needs a positive duration and
-  `softening` a non-negative length, and `sweep` a positive `maxtime`,
-  where `run -1` ran nothing and printed the status as if it had and
-  `softening -0.5` acted as 0.5, the force law squaring it, with the sign
-  in every report and saved file; a geometric `b` range with a zero bound and
+  nothing bounds, saying why; `run` needs a positive duration,
+  `softening` a non-negative length, `sweep` a positive `maxtime` and
+  `force bh,theta` a non-negative finite angle, where `run -1` ran
+  nothing and printed the status as if it had, `softening -0.5` acted as
+  0.5, the force law squaring it, with the sign in every report and saved
+  file, and `force bh,-0.5` ran the tree at 0.5; a geometric `b` range
+  with a zero bound and
   `nbody preset -o file` without a name are refused; `nbody preset` lists
   the presets under their theme headings, each once, `sweep --json`
   writes its axes in the scenario's units with a `units` table saying
@@ -897,4 +923,7 @@ feature.
   panel" box were clipped away, with no way to switch them on; the speed
   slider and the drop-downs, which egui lays out in whatever room the row
   has left, are measured and allocated whole), while a window with room
-  for the bar shows it on one row.
+  for the bar shows it on one row, and the outcome sweep refuses a "give
+  up after" of zero or less, as the shell's `sweep` refuses `maxtime=0`,
+  where every cell of the grid ended before its first step and came out
+  a question mark without a word.

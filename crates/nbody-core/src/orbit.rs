@@ -242,23 +242,52 @@ pub fn solve_kepler_elliptic(mean_anomaly: f64, e: f64) -> f64 {
     ecc
 }
 
-/// Solve `e sinh H − H = M` for the hyperbolic anomaly.
+/// Solve `e sinh H − H = M` for the hyperbolic anomaly by Newton's method.
+///
+/// `f(H) = e sinh H − H − M` is odd in `(H, M)`, and for `H > 0` it is
+/// increasing and convex, so Newton's steps converge from any start at or
+/// above the root, and from below after one overshoot, each step smaller
+/// than the last. The start is the smallest of three upper bounds on the
+/// root: `M/(e − 1)`, from `e sinh H − H ≥ (e − 1) H`, tight for an `e`
+/// well above one; `(6M/e)^{1/3}`, from `e sinh H − H ≥ e H³/6`, tight
+/// while `H` is small; and `asinh(M/e) + ln 2`, which bounds the root once
+/// `M ≥ H` (there `e sinh H = M + H ≤ 2M`) and is tight for a large `M`.
+/// The first was the only start used before, for `|M| ≤ 1`, and it grows
+/// without bound as `e → 1`: at `e = 1 + 10⁻⁹` and `M = 0.9` it is 900,
+/// where `sinh` overflows and the iteration ended in NaN, and at `M = 0.5`
+/// it is 500, from which the steps crept down by about one per iteration
+/// and ran out far from the root, so a near-parabolic comet given
+/// by its mean anomaly (the `e = 1 ± 1e-9` the elements' error message
+/// suggests) was placed at NaN or anywhere along its asymptote. The
+/// iteration stops when a step no longer shrinks: the root is then found
+/// to the rounding of `f`.
 pub fn solve_kepler_hyperbolic(mean_anomaly: f64, e: f64) -> f64 {
-    let m = mean_anomaly;
-    let mut h = if m.abs() > 1.0 { (m / e).asinh() + (m.abs() / e).ln().max(0.0) * m.signum() } else { m / (e - 1.0).max(1e-3) };
-    if !h.is_finite() {
-        h = m.signum();
+    let m = mean_anomaly.abs();
+    if m == 0.0 {
+        return mean_anomaly;
     }
+    // `m / (e − 1)` is infinite at e = 1 and drops out of the minimum.
+    let mut h = (m / (e - 1.0)).min((6.0 * m / e).cbrt()).min((m / e).asinh() + std::f64::consts::LN_2);
+    let mut last = f64::INFINITY;
     for _ in 0..100 {
         let f = e * h.sinh() - h - m;
         let fp = e * h.cosh() - 1.0;
+        // At e = 1 and a tiny M the slope rounds to zero, where the
+        // cube-root bound is the root to rounding already.
+        if fp <= 0.0 {
+            break;
+        }
         let d = f / fp;
+        if d.abs() >= last {
+            break;
+        }
+        last = d.abs();
         h -= d;
-        if d.abs() < 1e-14 * h.abs().max(1.0) {
+        if last < 1e-14 * h.abs().max(1.0) {
             break;
         }
     }
-    h
+    h.copysign(mean_anomaly)
 }
 
 /// True anomaly from eccentric anomaly (elliptic).
@@ -336,10 +365,15 @@ pub fn roche_limit_fluid(primary_radius: f64, rho_primary: f64, rho_satellite: f
 // ---- hyperbolic encounters --------------------------------------------------------
 
 /// Periapsis distance of a hyperbolic flyby with excess speed `v_inf` and
-/// impact parameter `b`: `q = sqrt(a² + b²) − a` with `a = μ / v_inf²`.
+/// impact parameter `b`: `q = sqrt(a² + b²) − a` with `a = μ / v_inf²`,
+/// taken as `b² / (sqrt(a² + b²) + a)`, which keeps the periapsis of a
+/// nearly head-on pass (`b ≪ a`) where the subtraction rounds it to zero.
 pub fn hyperbolic_periapsis(mu: f64, v_inf: f64, b: f64) -> f64 {
+    if b == 0.0 {
+        return 0.0;
+    }
     let a = mu / (v_inf * v_inf);
-    (a * a + b * b).sqrt() - a
+    b * b / (a.hypot(b) + a)
 }
 
 /// Impact parameter that produces periapsis `q`: `b = q sqrt(1 + 2μ/(q v_inf²))`
@@ -600,6 +634,42 @@ mod tests {
         }
     }
 
+    /// The hyperbolic solver near `e = 1`, where its old start `M/(e − 1)`
+    /// ran away: a comet of `e = 1 + 10⁻⁹` (the value the elements' error
+    /// suggests for a near-parabolic orbit) at 30° of mean anomaly was put
+    /// at a start of 500 and left, a hundred steps of about one each later,
+    /// a long way from the root, and from 41° on `sinh` of the start
+    /// overflowed and the iteration ended in NaN. Every eccentricity from
+    /// one up and every mean anomaly from the tiny to the enormous, either
+    /// sign, must solve the equation to rounding, in a few steps; `M = 0`
+    /// is `H = 0`, and the solution is odd in `M`.
+    #[test]
+    fn hyperbolic_kepler_equation_is_solved_near_the_parabolic_limit() {
+        let residual = |h: f64, e: f64, m: f64| (e * h.sinh() - h - m).abs() / m.abs().max(1.0);
+        for &e in &[1.0, 1.0 + 1e-12, 1.0 + 1e-9, 1.0 + 1e-6, 1.0001, 1.001, 1.005, 1.01, 1.1, 1.5, 3.0, 10.0, 1e4] {
+            for &m in &[1e-300, 1e-24, 1e-12, 1e-6, 1e-3, 0.1, 0.3, 0.5, 0.9, 0.99, 1.0, 1.2, 2.0, 5.0, 17.0, 1e3, 1e6, 1e12, 1e100] {
+                let h = solve_kepler_hyperbolic(m, e);
+                assert!(h.is_finite() && h > 0.0, "e={e} M={m}: H={h}");
+                assert!(residual(h, e, m) < 1e-13 * h.max(1.0), "e={e} M={m}: H={h}, residual {}", residual(h, e, m));
+                assert_eq!(solve_kepler_hyperbolic(-m, e), -h, "e={e} M={m}: odd in M");
+            }
+            assert_eq!(solve_kepler_hyperbolic(0.0, e), 0.0);
+        }
+        // The comet in question.
+        let e = 1.0 + 1e-9;
+        let h = solve_kepler_hyperbolic(30f64.to_radians(), e);
+        assert!((h - 1.416_539_409_933).abs() < 1e-9, "{h}");
+        assert!(true_from_hyperbolic(h, e).is_finite());
+        // A fine grid of near-parabolic cases, each solved to rounding.
+        for k in 1..2000 {
+            let m = k as f64 * 1e-3 * PI;
+            for e in [1.0 + 1e-9, 1.0 + 1e-6, 1.001, 1.02] {
+                let h = solve_kepler_hyperbolic(m, e);
+                assert!(h.is_finite() && residual(h, e, m) < 1e-13 * h.max(1.0), "e={e} M={m}: H={h}");
+            }
+        }
+    }
+
     #[test]
     fn rutherford_deflection_limits() {
         let mu = 1.0;
@@ -609,6 +679,9 @@ mod tests {
         assert_relative_eq!(hyperbolic_periapsis(mu, 1.0, 0.0), 0.0, epsilon = 1e-15);
         let q = hyperbolic_periapsis(mu, 2.0, 3.0);
         assert_relative_eq!(impact_parameter_for_periapsis(mu, 2.0, q), 3.0, max_relative = 1e-12);
+        // A nearly head-on pass: q = b²/2a to leading order, where sqrt(a² + b²) − a rounded to zero.
+        assert_relative_eq!(hyperbolic_periapsis(mu, 1.0, 1e-9), 5e-19, max_relative = 1e-12);
+        assert_relative_eq!(impact_parameter_for_periapsis(mu, 1.0, 5e-19), 1e-9, max_relative = 1e-9);
     }
 
     /// At every Lagrange point the two gravitational pulls and the

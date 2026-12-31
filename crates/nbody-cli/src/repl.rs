@@ -558,6 +558,10 @@ impl Shell {
                     }
                     _ => bail!("force direct|bh[,theta]"),
                 };
+                // The acceptance test squares theta, so a negative angle
+                // would act as its absolute value with the sign in every
+                // report; NaN and infinity would open or accept every node.
+                f.validate().map_err(|e| anyhow!(e))?;
                 self.sim.set_force(f);
                 println!("forces: {f:?}");
             }
@@ -1251,10 +1255,13 @@ mod tests {
     }
 
     /// `run` needs a positive duration and `softening` a non-negative
-    /// length, and `sweep` a positive `maxtime`: `run -1` ran nothing and
-    /// printed the status as if it had, and `softening -0.5` was taken as
-    /// 0.5 (the force law squares it) while reports and saved files carried
-    /// the minus sign. Nothing is changed by a refused command.
+    /// length, `sweep` a positive `maxtime`, and `force bh,theta` a
+    /// non-negative finite angle: `run -1` ran nothing and printed the
+    /// status as if it had, `softening -0.5` was taken as 0.5 (the force
+    /// law squares it) while reports and saved files carried the minus
+    /// sign, and `force bh,-0.5` ran the tree at 0.5 (the acceptance test
+    /// squares theta too), `bh,nan` opened every node and `bh,inf` accepted
+    /// every one. Nothing is changed by a refused command.
     #[test]
     fn run_and_softening_refuse_meaningless_numbers() {
         let mut sh = shell("inner-solar-system");
@@ -1278,6 +1285,16 @@ mod tests {
         assert!(sh.execute("softening 0").unwrap());
         assert!(sh.execute("softening 0.001").unwrap());
         assert!((sh.sim.system.softening / (0.001 * sh.units.sys.length) - 1.0).abs() < 1e-12);
+        for line in ["force bh,-0.5", "force bh,nan", "force bh,inf", "force bh,-inf"] {
+            let e = sh.execute(line).unwrap_err().to_string();
+            assert!(e.contains("theta") && e.contains("non-negative finite"), "{line}: {e}");
+            assert_eq!(sh.sim.config().force, ForceMethod::Direct, "{line} changed the force method");
+        }
+        assert!(sh.execute("force bh,0").unwrap());
+        assert_eq!(sh.sim.config().force, ForceMethod::BarnesHut { theta: 0.0 });
+        assert!(sh.execute("force bh").unwrap());
+        assert_eq!(sh.sim.config().force, ForceMethod::BarnesHut { theta: 0.5 });
+        assert!(sh.execute("force direct").unwrap());
         assert!(sh.execute("run 0.01").unwrap());
         assert!(sh.sim.system.time > 0.0);
     }
