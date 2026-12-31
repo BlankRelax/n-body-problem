@@ -617,10 +617,19 @@ feature.
   of the integrated linearised motion to 0.1 % and reach the small-μ
   limits (2.508 n at L1 and L2, `sqrt(21μ/8) n` at L3).
 * **Hyperbolic injection** has exactly the requested energy and angular
-  momentum; the analytic time and point of periapsis agree with a numerical
-  integration; a single-body flyby is classified *ejected* with the Rutherford
-  deflection angle to 0.2 %; a head-on shot *merges* with exact mass
-  conservation.
+  momentum, at every impact parameter down to zero: the hyperbola is
+  evaluated in forms that stay exact as `b → 0`, where it closes up on a
+  straight fall and `e − 1` and `1 + e cos ν` become differences of nearly
+  equal numbers, through which a rogue planet aimed at the Sun within
+  1e-6 au at 1 au/yr started with its energy 23 % and its angular momentum
+  31 % off, bound from 4e-7 au down, and its flight time to periapsis read
+  as half the true 225 years, or as zero, so the run was given the 100-year
+  floor rather than three flight times; a head-on shot is the same formulas'
+  limit, with the fall time in closed form, and a start distance that is
+  not positive is refused by name. The analytic time and point of
+  periapsis agree with a numerical integration; a single-body flyby is
+  classified *ejected* with the Rutherford deflection angle to 0.2 %; a
+  head-on shot *merges* with exact mass conservation.
 * **Collision laws:** merger conserves mass and momentum and changes the
   energy by exactly `−½μv² + G m₁m₂/d` and the orbital angular momentum by
   `−μ r × v` (booked, like the energy, so an off-centre merger leaves no

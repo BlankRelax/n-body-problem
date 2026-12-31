@@ -382,16 +382,30 @@ the incoming leg is a two-body hyperbola with
 a = μ/v∞²,   e = sqrt(1 + b²/a²),   p = b²/a,   q = p/(1+e)
 ```
 
-`hyperbolic_approach_state` evaluates it at the chosen start distance `d`:
-the true anomaly from `r = p/(1 + e cos ν)` on the incoming branch, the
-velocity from the vis-viva relations `v_r = sqrt(μ/p) e sin ν`,
-`v_⊥ = sqrt(μ/p)(1 + e cos ν)`, and a rotation that maps the asymptote
-direction onto the requested approach direction and the asymptote's offset
-`r_⊥ = v̂ × h / |v|` onto the requested offset direction. The hyperbolic
-Kepler equation then gives the flight time to periapsis
-(`approach_geometry`), which `presets::projectile_capture_with_lag` uses to
-phase Jupiter so that it is at a chosen angle from the periapsis point when
-the projectile arrives. `approach_of` is that geometry for a projectile
+`approach_geometry` evaluates it at the chosen start distance `d` on the
+incoming branch: `e cos ν` from the conic equation `r = p/(1 + e cos ν)`,
+`e sin ν` as the root of `e² − (p/d − 1)² = (e − 1 + p/d)(e + 1 − p/d)`,
+the velocity from the two integrals of the motion (the angular momentum
+`b v∞` gives the transverse speed `b v∞ / d`, the energy `½ v∞²` the speed),
+and a rotation that maps the asymptote direction onto the requested
+approach direction and the asymptote's offset `r_⊥ = v̂ × h / |v|` onto the
+requested offset direction. The hyperbolic Kepler equation then gives the
+flight time to periapsis, with the anomaly taken from `r = a(e cosh H − 1)`
+as `cosh H − 1 = (d − q)/(a e)`, which `presets::projectile_capture_with_lag`
+uses to phase Jupiter so that it is at a chosen angle from the periapsis
+point when the projectile arrives. Each of those forms is chosen to stay
+exact as `b → 0`, where the hyperbola closes up on a straight fall and
+`e − 1` (taken as `(b/a)²/(1 + e)`), `1 + e cos ν` and `sqrt(μ/p)` are lost
+or infinite: evaluated the usual way, a projectile aimed within 1e-6 au of
+the Sun's centre at 1 au/yr (`b` of 2.5e-8 `a`) started with its energy
+23% and its angular momentum 31% off, bound from 4e-7 au (1e-8 `a`) down,
+and its flight time read as half the true one, or as zero, so the run was
+given the 100-unit floor rather than three flight times. A head-on shot is
+the same formulas' limit, the radial fall's time in closed form where
+Simpson's rule gave it to a few parts in a million, and with `μ = 0` the
+path is the straight line `e → ∞` leaves
+(`a_nearly_head_on_approach_keeps_its_energy_angular_momentum_and_time`).
+`approach_of` is that geometry for a projectile
 spec at a system, from the start distance given or the default
 (`default_start_distance`: ten times the system's extent, a hundred times
 the largest radius, three times the periapsis and the impact parameter,

@@ -365,10 +365,15 @@ pub fn roche_limit_fluid(primary_radius: f64, rho_primary: f64, rho_satellite: f
 // ---- hyperbolic encounters --------------------------------------------------------
 
 /// Periapsis distance of a hyperbolic flyby with excess speed `v_inf` and
-/// impact parameter `b`: `q = sqrt(a² + b²) − a` with `a = μ / v_inf²`.
+/// impact parameter `b`: `q = sqrt(a² + b²) − a` with `a = μ / v_inf²`,
+/// taken as `b² / (sqrt(a² + b²) + a)`, which keeps the periapsis of a
+/// nearly head-on pass (`b ≪ a`) where the subtraction rounds it to zero.
 pub fn hyperbolic_periapsis(mu: f64, v_inf: f64, b: f64) -> f64 {
+    if b == 0.0 {
+        return 0.0;
+    }
     let a = mu / (v_inf * v_inf);
-    (a * a + b * b).sqrt() - a
+    b * b / (a.hypot(b) + a)
 }
 
 /// Impact parameter that produces periapsis `q`: `b = q sqrt(1 + 2μ/(q v_inf²))`
@@ -674,6 +679,9 @@ mod tests {
         assert_relative_eq!(hyperbolic_periapsis(mu, 1.0, 0.0), 0.0, epsilon = 1e-15);
         let q = hyperbolic_periapsis(mu, 2.0, 3.0);
         assert_relative_eq!(impact_parameter_for_periapsis(mu, 2.0, q), 3.0, max_relative = 1e-12);
+        // A nearly head-on pass: q = b²/2a to leading order, where sqrt(a² + b²) − a rounded to zero.
+        assert_relative_eq!(hyperbolic_periapsis(mu, 1.0, 1e-9), 5e-19, max_relative = 1e-12);
+        assert_relative_eq!(impact_parameter_for_periapsis(mu, 1.0, 5e-19), 1e-9, max_relative = 1e-9);
     }
 
     /// At every Lagrange point the two gravitational pulls and the

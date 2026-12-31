@@ -72,6 +72,8 @@ pub enum ProjectileError {
     NegativeImpactParameter(f64),
     #[error("start distance {start:.4e} m is inside the periapsis {periapsis:.4e} m of the approach hyperbola")]
     StartInsidePeriapsis { start: f64, periapsis: f64 },
+    #[error("start distance must be positive (got {0})")]
+    NonPositiveStartDistance(f64),
     #[error("the target system has no bodies")]
     EmptySystem,
     #[error("approach direction must be a non-zero vector")]
@@ -126,20 +128,27 @@ impl ProjectileSpec {
     }
 }
 
-/// The incoming hyperbola in its perifocal frame plus the rotation into the
-/// world frame. `None` for the degenerate radial case (`b = 0`).
-struct Hyperbola {
-    a: f64,
-    e: f64,
-    p: f64,
-    q: f64,
-    /// World-frame images of the perifocal x, y, z axes.
-    axes: [Vec3; 3],
-}
+/// The world-frame images of the perifocal axes of an approach hyperbola:
+/// periapsis on +x, motion anticlockwise about +z, the incoming asymptote
+/// running along `dir` and displaced towards `off`. In the perifocal frame
+/// the asymptote's direction is `(1, sqrt(e² − 1)) / e`, and `sqrt(e² − 1)`
+/// is `b/a`, given as `ba`: the subtraction loses it once `e` is within
+/// rounding of one.
+struct Axes([Vec3; 3]);
 
-impl Hyperbola {
+impl Axes {
+    fn new(e: f64, ba: f64, dir: Vec3, off: Vec3) -> Axes {
+        let v_inf_pf = Vec3::new(1.0 / e, ba / e, 0.0);
+        // The offset of the asymptote from the focus, r_⊥ = v̂ × h / |v| with h along +z.
+        let b_pf = Vec3::new(v_inf_pf.y, -v_inf_pf.x, 0.0);
+        let n_pf = v_inf_pf.cross(b_pf);
+        let n_world = dir.cross(off);
+        let rotate = |u: Vec3| dir * u.dot(v_inf_pf) + off * u.dot(b_pf) + n_world * u.dot(n_pf);
+        Axes([rotate(Vec3::X), rotate(Vec3::Y), rotate(Vec3::Z)])
+    }
+
     fn rotate(&self, u: Vec3) -> Vec3 {
-        self.axes[0] * u.x + self.axes[1] * u.y + self.axes[2] * u.z
+        self.0[0] * u.x + self.0[1] * u.y + self.0[2] * u.z
     }
 }
 
@@ -147,24 +156,6 @@ fn approach_directions(direction: Vec3, offset: Option<Vec3>) -> Result<(Vec3, V
     let dir = direction.try_normalized().ok_or(ProjectileError::BadDirection)?;
     let off = offset.unwrap_or_else(|| Vec3::Z.cross(dir)).reject_from_unit(dir).try_normalized().unwrap_or_else(|| dir.any_orthonormal());
     Ok((dir, off))
-}
-
-fn hyperbola(mu: f64, v_inf: f64, b: f64, dir: Vec3, off: Vec3) -> Option<Hyperbola> {
-    let a = mu / (v_inf * v_inf);
-    if b * v_inf * v_inf <= 1e-12 * mu.max(f64::MIN_POSITIVE) || b == 0.0 {
-        return None;
-    }
-    let e = (1.0 + (b / a) * (b / a)).sqrt();
-    let p = b * b / a;
-    let q = p / (1.0 + e);
-    // Incoming asymptote direction in the perifocal frame and the offset of
-    // the asymptote from the focus (r_perp = v̂ × h / |v| with h along +z).
-    let v_inf_pf = Vec3::new(1.0 / e, (e * e - 1.0).sqrt() / e, 0.0);
-    let b_pf = Vec3::new(v_inf_pf.y, -v_inf_pf.x, 0.0);
-    let n_pf = v_inf_pf.cross(b_pf);
-    let n_world = dir.cross(off);
-    let rotate = |u: Vec3| dir * u.dot(v_inf_pf) + off * u.dot(b_pf) + n_world * u.dot(n_pf);
-    Some(Hyperbola { a, e, p, q, axes: [rotate(Vec3::X), rotate(Vec3::Y), rotate(Vec3::Z)] })
 }
 
 /// Position and velocity (relative to the attracting centre) of a body on
@@ -197,6 +188,7 @@ pub struct ApproachGeometry {
     pub time_to_periapsis: f64,
     /// Two-body deflection angle, rad.
     pub deflection: f64,
+    /// Infinite when nothing pulls (`mu = 0`): the path is then a straight line.
     pub eccentricity: f64,
 }
 
@@ -206,6 +198,28 @@ impl ApproachGeometry {
     }
 }
 
+/// The approach hyperbola of excess speed `v_inf` and impact parameter `b`
+/// about a focus of gravitational parameter `mu`, evaluated at distance
+/// `d` on its incoming branch.
+///
+/// Every quantity is written so that it stays exact as `b → 0`, where the
+/// hyperbola closes up on a straight fall into the focus and the usual
+/// forms lose it: `e − 1` is taken as `(b/a)² / (1 + e)` rather than as a
+/// subtraction, the velocity from the two integrals of the motion (the
+/// angular momentum `b v∞` fixes the transverse speed `b v∞ / d`, the
+/// energy `½ v∞²` the speed) rather than from `sqrt(μ/p)`, which is
+/// infinite at `b = 0`, `e sin ν` as the root of `(e − 1 + p/d)(e + 1 −
+/// p/d)`, and the hyperbolic anomaly from `cosh H − 1 = (d − q)/(a e)`.
+/// Evaluated through `e − 1` and `1 + e cos ν` as differences of nearly
+/// equal numbers, a projectile aimed within 1e-6 au of the Sun's centre at
+/// 1 au/yr (`b` of 2.5e-8 `a`, `a = μ/v∞²`) started with a quarter of its
+/// energy and a third of its angular momentum wrong, bound where it should
+/// have been unbound from 4e-7 au down, and its flight time to periapsis
+/// read as half the true one, or as zero, so the run it was given was the
+/// 100-unit floor, not three flight times. A head-on shot (`b = 0`) is the same formulas'
+/// limit, with the exact time of a radial fall, where it was integrated by
+/// Simpson's rule to a few parts in a million. With `mu = 0` nothing pulls
+/// and the path is a straight line past the focus at distance `b`.
 pub fn approach_geometry(
     mu: f64,
     v_inf: f64,
@@ -220,51 +234,70 @@ pub fn approach_geometry(
     if b.is_nan() || b < 0.0 {
         return Err(ProjectileError::NegativeImpactParameter(b));
     }
-    let (dir, off) = approach_directions(direction, offset)?;
-    let Some(h) = hyperbola(mu, v_inf, b, dir, off) else {
-        // Radial (degenerate) hyperbola: energy conservation fixes the speed;
-        // the infall time is ∫ dr / sqrt(v_inf² + 2μ/r), done by Simpson's rule.
-        let speed = (v_inf * v_inf + 2.0 * mu / d).sqrt();
-        let n = 2000;
-        let hstep = d / n as f64;
-        let f = |r: f64| if r <= 0.0 { 0.0 } else { 1.0 / (v_inf * v_inf + 2.0 * mu / r).sqrt() };
-        let mut t = f(0.0) + f(d);
-        for k in 1..n {
-            t += f(k as f64 * hstep) * if k % 2 == 1 { 4.0 } else { 2.0 };
-        }
-        t *= hstep / 3.0;
-        return Ok(ApproachGeometry {
-            position: -dir * d,
-            velocity: dir * speed,
-            start_distance: d,
-            periapsis: Vec3::ZERO,
-            periapsis_distance: 0.0,
-            time_to_periapsis: t,
-            deflection: std::f64::consts::PI,
-            eccentricity: 1.0,
-        });
-    };
-    if d < h.q {
-        return Err(ProjectileError::StartInsidePeriapsis { start: d, periapsis: h.q });
+    if d.is_nan() || d <= 0.0 {
+        return Err(ProjectileError::NonPositiveStartDistance(d));
     }
-    let cos_nu = ((h.p / d - 1.0) / h.e).clamp(-1.0, 1.0);
-    let nu = -cos_nu.acos();
-    let r_pf = Vec3::new(d * nu.cos(), d * nu.sin(), 0.0);
-    let k = (mu / h.p).sqrt();
-    let v_pf = Vec3::new(-k * nu.sin(), k * (h.e + nu.cos()), 0.0);
-    // Hyperbolic Kepler equation gives the time from the start to periapsis.
-    let big_h = 2.0 * (((h.e - 1.0) / (h.e + 1.0)).sqrt() * (0.5 * nu).tan()).atanh();
-    let mean = h.e * big_h.sinh() - big_h;
-    let time_to_periapsis = -mean * (h.a * h.a * h.a / mu).sqrt();
+    let (dir, off) = approach_directions(direction, offset)?;
+    if mu == 0.0 {
+        // The limit e → ∞ (a → 0) of the hyperbola below: a straight line
+        // along `dir`, displaced by `b` towards `off`, at `v∞` throughout.
+        if d < b {
+            return Err(ProjectileError::StartInsidePeriapsis { start: d, periapsis: b });
+        }
+        let along = (d * d - b * b).sqrt();
+        return Ok(ApproachGeometry {
+            position: off * b - dir * along,
+            velocity: dir * v_inf,
+            start_distance: d,
+            periapsis: off * b,
+            periapsis_distance: b,
+            time_to_periapsis: along / v_inf,
+            deflection: 0.0,
+            eccentricity: f64::INFINITY,
+        });
+    }
+    // a = μ/v∞² is the magnitude of the semi-major axis; e = sqrt(1 + (b/a)²),
+    // p = b²/a and q = a(e − 1). For b ≪ a the subtraction e − 1 loses the
+    // difference, and for b ≫ a squaring b/a could overflow: each is taken
+    // the way that keeps it.
+    let a = mu / (v_inf * v_inf);
+    let ba = b / a;
+    let e = ba.hypot(1.0);
+    let em1 = if ba < 1.0 { ba * ba / (1.0 + e) } else { e - 1.0 };
+    let p = b * ba;
+    let q = a * em1;
+    if d < q {
+        return Err(ProjectileError::StartInsidePeriapsis { start: d, periapsis: q });
+    }
+    let axes = Axes::new(e, ba, dir, off);
+    // The state at distance d on the incoming branch (ν < 0). The conic
+    // equation gives e cos ν = p/d − 1, and e sin ν follows from
+    // e² − (p/d − 1)² = (e − 1 + p/d)(e + 1 − p/d); the speed comes from the
+    // energy and the transverse component from the angular momentum.
+    let pd = p / d;
+    let cos_nu = ((pd - 1.0) / e).clamp(-1.0, 1.0);
+    let sin_nu = -((em1 + pd) * (e + 1.0 - pd)).max(0.0).sqrt() / e;
+    let v_t = b * v_inf / d;
+    let v_r = -(v_inf * v_inf + 2.0 * mu / d - v_t * v_t).max(0.0).sqrt();
+    let r_pf = Vec3::new(d * cos_nu, d * sin_nu, 0.0);
+    let v_pf = Vec3::new(v_r * cos_nu - v_t * sin_nu, v_r * sin_nu + v_t * cos_nu, 0.0);
+    // The hyperbolic anomaly from r = a(e cosh H − 1), as cosh H − 1 =
+    // (d − q)/(a e), with sinh H = −sqrt((cosh H − 1)(cosh H + 1)) on the
+    // incoming branch; Kepler's equation M = e sinh H − H then gives the
+    // time to periapsis as −M sqrt(a³/μ) = −M a/v∞.
+    let cosh_m1 = (d - q) / (a * e);
+    let sinh_h = -(cosh_m1 * (cosh_m1 + 2.0)).sqrt();
+    let big_h = sinh_h.asinh();
+    let time_to_periapsis = -(e * sinh_h - big_h) * a / v_inf;
     Ok(ApproachGeometry {
-        position: h.rotate(r_pf),
-        velocity: h.rotate(v_pf),
+        position: axes.rotate(r_pf),
+        velocity: axes.rotate(v_pf),
         start_distance: d,
-        periapsis: h.rotate(Vec3::new(h.q, 0.0, 0.0)),
-        periapsis_distance: h.q,
+        periapsis: axes.rotate(Vec3::new(q, 0.0, 0.0)),
+        periapsis_distance: q,
         time_to_periapsis,
         deflection: orbit::hyperbolic_deflection(mu, v_inf, b),
-        eccentricity: h.e,
+        eccentricity: e,
     })
 }
 
@@ -1103,11 +1136,127 @@ mod tests {
         assert!(radial.time_to_periapsis > 0.0 && radial.time_to_periapsis < d / v_inf);
     }
 
+    /// The time of a radial fall from rest at infinity plus `v_inf`, by
+    /// quadrature: `∫₀ᵈ dr / sqrt(v∞² + 2μ/r)` with `r = u²`, which takes
+    /// the root singularity out of the integrand.
+    fn radial_fall_time(mu: f64, v_inf: f64, d: f64) -> f64 {
+        let n = 20_000;
+        let u_max = d.sqrt();
+        let f = |u: f64| 2.0 * u * u / (v_inf * v_inf * u * u + 2.0 * mu).sqrt();
+        let h = u_max / n as f64;
+        let mut t = f(0.0) + f(u_max);
+        for k in 1..n {
+            t += f(k as f64 * h) * if k % 2 == 1 { 4.0 } else { 2.0 };
+        }
+        t * h / 3.0
+    }
+
     #[test]
     fn radial_approach_state() {
         let (r, v) = hyperbolic_approach_state(1.0, 1.0, 0.0, 10.0, Vec3::X, None).unwrap();
         assert_eq!(r, Vec3::new(-10.0, 0.0, 0.0));
         assert_relative_eq!(v.x, (1.0f64 + 0.2).sqrt(), max_relative = 1e-12);
+        // The fall time in closed form, against the integral, and the
+        // deflection of a head-on shot is a full reversal.
+        let geo = approach_geometry(1.0, 1.0, 0.0, 10.0, Vec3::X, None).unwrap();
+        assert_relative_eq!(geo.time_to_periapsis, radial_fall_time(1.0, 1.0, 10.0), max_relative = 1e-9);
+        assert_eq!((geo.periapsis, geo.periapsis_distance, geo.deflection, geo.eccentricity), (Vec3::ZERO, 0.0, std::f64::consts::PI, 1.0));
+    }
+
+    /// The hyperbola stays exact as the impact parameter shrinks towards a
+    /// head-on shot. Evaluated through `e − 1` and `1 + e cos ν`, the
+    /// differences of nearly equal numbers, a rogue planet aimed at the Sun
+    /// within 1e-6 au at 1 au/yr (`b` of 2.5e-8 `a`, `a = μ/v∞²`) started
+    /// with its energy 23% and its angular momentum 31% off, bound from
+    /// 4e-7 au down, and its flight time to periapsis read as half the
+    /// true 225 years, or as zero from there down: the time a run was
+    /// given was then the 100-year floor, which ends with the projectile
+    /// still on its way in. Every impact parameter down to zero must give
+    /// the requested energy and angular momentum to rounding, a start at
+    /// the distance asked, and a time within a part in 10⁹ of the radial
+    /// fall's once the periapsis is deep inside the Sun; and the periapsis
+    /// `sqrt(a² + b²) − a`, which rounded to zero below b = 1e-8 a, is
+    /// `b²/(sqrt(a² + b²) + a)`.
+    #[test]
+    fn a_nearly_head_on_approach_keeps_its_energy_angular_momentum_and_time() {
+        use crate::units::{AU, G_SI, M_SUN, YEAR};
+        let (mu, v_inf, d) = (G_SI * M_SUN, AU / YEAR, 300.0 * AU);
+        let a = mu / (v_inf * v_inf);
+        let radial = approach_geometry(mu, v_inf, 0.0, d, Vec3::X, None).unwrap().time_to_periapsis;
+        assert_relative_eq!(radial, radial_fall_time(mu, v_inf, d), max_relative = 1e-9);
+        assert!((radial / YEAR - 225.0).abs() < 0.1, "{} yr", radial / YEAR);
+        let dir = Vec3::new(0.3, 1.0, 0.1);
+        for b_au in [60.0, 5.0, 0.3, 1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-14] {
+            let b = b_au * AU;
+            let geo = approach_geometry(mu, v_inf, b, d, dir, None).unwrap();
+            let (r, v) = geo.state();
+            assert_relative_eq!(r.norm(), d, max_relative = 1e-12);
+            assert_relative_eq!(0.5 * v.norm_sq() - mu / r.norm(), 0.5 * v_inf * v_inf, max_relative = 1e-12);
+            // The angular momentum to the rounding of the state itself: at
+            // a small b the cross product of the world-frame vectors, each
+            // of order d |v|, cancels down to b v∞.
+            assert_relative_eq!(r.cross(v).norm(), b * v_inf, epsilon = 1e-14 * d * v.norm(), max_relative = 1e-12);
+            assert!(r.dot(v) < 0.0 && v.normalized().dot(dir.normalized()) > 0.9, "b = {b_au} au");
+            // The periapsis two ways (the geometry's a(e − 1), the helper's
+            // b²/(sqrt(a² + b²) + a)), and to leading order b²/2a while
+            // b ≪ a, where sqrt(a² + b²) − a rounded to zero below b = 1e-8 a.
+            let q = orbit::hyperbolic_periapsis(mu, v_inf, b);
+            assert!(q > 0.0, "b = {b_au} au: q = {q}");
+            assert_relative_eq!(geo.periapsis_distance, q, max_relative = 1e-12);
+            assert_relative_eq!(geo.periapsis.norm(), q, max_relative = 1e-12);
+            if b < 1e-2 * a {
+                assert_relative_eq!(q, b * b / (2.0 * a), max_relative = (b / a).powi(2).max(1e-12));
+            }
+            assert!(geo.time_to_periapsis.is_finite() && geo.time_to_periapsis > 0.0, "b = {b_au} au: {}", geo.time_to_periapsis);
+            // With the periapsis deep inside the Sun the flight is the fall.
+            if b_au <= 1e-4 {
+                assert_relative_eq!(geo.time_to_periapsis, radial, max_relative = 1e-9);
+            }
+        }
+        // The state `inject` makes carries the requested energy exactly, however small b.
+        let mut s = NBodySystem::si();
+        s.add(Body::uniform("Sun", Material::Plasma, M_SUN, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-9 * M_SUN).unwrap();
+        let spec = ProjectileSpec::new("p", rock, v_inf, 1e-7 * AU).with_start_distance(d);
+        let (_, tracker) = inject(&mut s, &spec).unwrap();
+        assert_relative_eq!(tracker.specific_energy, 0.5 * v_inf * v_inf, max_relative = 1e-9);
+    }
+
+    /// With nothing to pull on it (`mu = 0`, a system of `G = 0`) the path
+    /// is a straight line past the barycentre at the impact parameter,
+    /// which the hyperbola's formulas, with `a = 0`, cannot express; it
+    /// used to come out NaN for any `b > 0`.
+    #[test]
+    fn without_gravity_the_approach_is_a_straight_line() {
+        let (v_inf, b, d) = (2.0, 3.0, 5.0);
+        let geo = approach_geometry(0.0, v_inf, b, d, Vec3::X, None).unwrap();
+        let off = Vec3::Z.cross(Vec3::X);
+        assert_relative_eq!((geo.position - (off * b - Vec3::X * 4.0)).norm(), 0.0, epsilon = 1e-12);
+        assert_eq!(geo.velocity, Vec3::X * v_inf);
+        assert_relative_eq!(geo.time_to_periapsis, 4.0 / v_inf, max_relative = 1e-12);
+        assert_eq!((geo.periapsis, geo.periapsis_distance, geo.deflection), (off * b, b, 0.0));
+        assert!(geo.eccentricity.is_infinite());
+        let head_on = approach_geometry(0.0, v_inf, 0.0, d, Vec3::X, None).unwrap();
+        assert_eq!((head_on.position, head_on.velocity, head_on.time_to_periapsis), (-Vec3::X * d, Vec3::X * v_inf, d / v_inf));
+        assert!(matches!(
+            approach_geometry(0.0, v_inf, b, 2.0, Vec3::X, None),
+            Err(ProjectileError::StartInsidePeriapsis { start, periapsis }) if start == 2.0 && periapsis == b
+        ));
+    }
+
+    /// A start distance of zero or less, or NaN, is refused by name: at
+    /// zero the speed there is infinite and the state NaN.
+    #[test]
+    fn a_start_distance_that_is_not_positive_is_refused() {
+        for d in [0.0, -1.0, f64::NAN] {
+            let e = approach_geometry(1.0, 1.0, 0.5, d, Vec3::X, None).unwrap_err();
+            assert!(matches!(e, ProjectileError::NonPositiveStartDistance(x) if x.is_nan() == d.is_nan() && (x == d || d.is_nan())), "{e}");
+            assert!(e.to_string().contains("start distance must be positive"), "{e}");
+        }
+        assert!(matches!(
+            approach_geometry(1.0, 1.0, 2.0, 0.5, Vec3::X, None),
+            Err(ProjectileError::StartInsidePeriapsis { start, .. }) if start == 0.5
+        ));
     }
 
     /// The time a run gives a projectile when nothing says: the floor, or
