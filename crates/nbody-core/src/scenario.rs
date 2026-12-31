@@ -491,12 +491,9 @@ impl Scenario {
             }
         };
         timestep.validate().map_err(ScenarioError::Simulation)?;
-        let config = SimulationConfig {
-            integrator: self.simulation.integrator,
-            timestep,
-            force: parse_force(&self.simulation.force, self.simulation.theta)?,
-            collisions: self.simulation.collisions,
-        };
+        let force = parse_force(&self.simulation.force, self.simulation.theta)?;
+        force.validate().map_err(ScenarioError::Simulation)?;
+        let config = SimulationConfig { integrator: self.simulation.integrator, timestep, force, collisions: self.simulation.collisions };
 
         let (projectile, projectile_max_time) = match &self.projectile {
             Some(p) => {
@@ -858,8 +855,12 @@ orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
     /// A number that means nothing is refused when the scenario is built,
     /// not reinterpreted: a negative `softening` acted as its absolute value
     /// (the force law squares it) and a snapshot wrote the minus sign back,
-    /// and a `duration` or `max_time` of zero or less ran nothing while the
-    /// run reported itself done. Zero softening and positive times build.
+    /// a `duration` or `max_time` of zero or less ran nothing while the
+    /// run reported itself done, and a Barnes–Hut `theta` that is negative
+    /// (squared by the acceptance test, so −0.5 acted as 0.5), NaN (every
+    /// node opened) or infinite (every node accepted) ran the tree as
+    /// something else. Zero softening, positive times and a `theta` of
+    /// zero or more build, and direct summation has no angle to check.
     #[test]
     fn meaningless_numbers_are_refused() {
         let base = Scenario::from_toml(SAMPLE).unwrap();
@@ -886,6 +887,24 @@ orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
         .unwrap();
         assert_relative_eq!(ok.system.softening, 0.01 * AU, max_relative = 1e-12);
         assert!(built(&|sc| sc.simulation.softening = 0.0).is_ok());
+        for bad in [-0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            let e = built(&|sc| {
+                sc.simulation.force = "barnes_hut".into();
+                sc.simulation.theta = bad;
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(e.contains("theta") && e.contains("non-negative finite"), "{bad}: {e}");
+            assert!(built(&|sc| sc.simulation.theta = bad).is_ok(), "{bad}: direct summation has no angle to check");
+        }
+        for good in [0.0, 0.5, 2.0] {
+            let ok = built(&|sc| {
+                sc.simulation.force = "barnes_hut".into();
+                sc.simulation.theta = good;
+            })
+            .unwrap();
+            assert_eq!(ok.config.force, ForceMethod::BarnesHut { theta: good });
+        }
     }
 
     /// A misspelt key is refused by name instead of silently falling back

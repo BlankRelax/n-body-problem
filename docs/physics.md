@@ -184,7 +184,13 @@ would feel its own mass (the test
 thousand times heavier in opposite corners of the root cube at `θ = 0.7`).
 Cost is `O(N log N)` with a controllable error: with `θ = 0.5` the RMS
 relative force error on a random cloud is ~1e-2, with `θ = 0` the result is
-identical to direct summation (tested). Each body's traversal only reads the
+identical to direct summation (tested). An opening angle that is negative,
+NaN or infinite is refused when a scenario is built or the shell's `force
+bh,theta` is given (`ForceMethod::validate`): the criterion squares `θ`, so
+a negative one acted as its absolute value while every report and saved
+file carried the sign, NaN opened every node and infinity accepted every
+node the body itself does not lie in, each without a word. Each body's
+traversal only reads the
 finished tree, so native builds with the crate's `parallel` feature (the CLI)
 spread the traversal of 256 or more bodies over a thread pool, each thread
 with its own stack; a body's terms are summed in the same order on any

@@ -41,6 +41,22 @@ impl ForceMethod {
         }
     }
 
+    /// Check that the method can be evaluated as meant: a Barnes–Hut
+    /// opening angle must be a non-negative finite number. The acceptance
+    /// test squares θ, so a negative angle acted as its absolute value
+    /// (while every report and saved file carried the sign), NaN opened
+    /// every node (direct summation at the tree's cost) and infinity
+    /// accepted every node the body itself does not lie in, each without a
+    /// word. Zero is allowed: it reproduces direct summation exactly.
+    pub fn validate(&self) -> Result<(), String> {
+        match *self {
+            ForceMethod::BarnesHut { theta } if !(theta >= 0.0 && theta.is_finite()) => {
+                Err(format!("Barnes-Hut opening angle theta must be a non-negative finite number, got {theta}"))
+            }
+            ForceMethod::Direct | ForceMethod::BarnesHut { .. } => Ok(()),
+        }
+    }
+
     /// Fill `out` with the acceleration of every body.
     pub fn accelerations(&self, pos: &[Vec3], mass: &[f64], g: f64, softening: f64, out: &mut Vec<Vec3>) {
         match *self {
@@ -187,6 +203,27 @@ mod tests {
                 assert!((f - f_fd).abs() < 1e-6 * f.abs().max(1.0), "body {i} axis {k}: {f} vs {f_fd}");
             }
         }
+    }
+
+    /// An opening angle that means nothing is refused by `validate`, as a
+    /// negative softening is by a scenario: the criterion squares θ, so
+    /// −0.5 acted as 0.5, NaN opened every node and infinity accepted
+    /// every node. Zero (exact summation) and any positive angle pass, and
+    /// direct summation has no angle to check.
+    #[test]
+    fn an_opening_angle_that_means_nothing_is_refused() {
+        for theta in [-0.5, -0.0, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            let r = ForceMethod::BarnesHut { theta }.validate();
+            if theta == 0.0 {
+                assert!(r.is_ok(), "{theta}: {r:?}");
+            } else {
+                let e = r.unwrap_err();
+                assert!(e.contains("theta") && e.contains("non-negative finite"), "{theta}: {e}");
+            }
+        }
+        assert!(ForceMethod::BarnesHut { theta: 0.5 }.validate().is_ok());
+        assert!(ForceMethod::BarnesHut { theta: 2.0 }.validate().is_ok());
+        assert!(ForceMethod::Direct.validate().is_ok());
     }
 
     #[test]
