@@ -310,7 +310,23 @@ period of twice the fall time, not on a parabola; only an energy that
 vanishes against `μ/r` is parabolic, and the apoapsis is taken as
 `a(1 + e)`, which the radial ellipse has where `p/(1 − e)` is 0/0. Kepler's
 equation is solved by Newton iteration in both the elliptic (`E − e sin E =
-M`) and hyperbolic (`e sinh H − H = M`) forms. Scale lengths provided:
+M`) and hyperbolic (`e sinh H − H = M`) forms. The elliptic iteration starts
+at `E = π` for `e ≥ 0.8`, from which it converges for every `e < 1`. The
+hyperbolic one starts at the smallest of three upper bounds on the root,
+`M/(e − 1)` (from `e sinh H − H ≥ (e − 1) H`, tight for an `e` well above
+one), `(6M/e)^{1/3}` (from `e sinh H − H ≥ e H³/6`, tight while `H` is
+small) and `asinh(M/e) + ln 2` (tight for a large `M`): `f(H) = e sinh H −
+H − M` is increasing and convex for `H > 0`, so from there every Newton
+step is smaller than the last and the iteration stops when a step no
+longer shrinks. The first bound was the only start it used before, for
+`|M| ≤ 1`, and it grows without bound as `e → 1`: at `e = 1 + 10⁻⁹` and
+`M = 0.5` it is 500, from which the steps crept down by about one per
+iteration and ran out far from the root, and at `M = 0.9` it is 900, where
+`sinh` overflows and the iteration ended in NaN, so a near-parabolic comet
+given by its mean anomaly in a scenario file was placed on its asymptote
+or at NaN (`hyperbolic_kepler_equation_is_solved_near_the_parabolic_limit`,
+`a_near_parabolic_hyperbolic_orbit_is_placed_by_its_mean_anomaly`). Scale
+lengths provided:
 
 * Hill radius `a(1−e)(m/3M)^{1/3}`, that is `q (m/3M)^{1/3}` at the periapsis
   `q`, the form (`hill_radius_at`) the reports use so that a hyperbolic or

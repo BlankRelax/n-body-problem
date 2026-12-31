@@ -586,7 +586,15 @@ feature.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
-  both forms of Kepler's equation to 1e-12. A body released from rest is
+  both forms of Kepler's equation to 1e-12, the hyperbolic one at every
+  eccentricity from one up and every mean anomaly from 1e-300 to 1e100: its
+  Newton iteration started from `M/(e − 1)`, which grows without bound as
+  `e → 1`, so a near-parabolic comet given by its mean anomaly (`e =
+  1.001`, 30° before periapsis, 1.18 au out on its way in) was placed on
+  its asymptote, or at NaN where `sinh` of a start of 900 overflowed; it
+  starts from the
+  smallest of three bounds on the root now and solves the equation in a
+  handful of steps. A body released from rest is
   reported on the radial ellipse it falls along, `a = r/2` with its
   apoapsis where the body starts and a period of twice the fall time,
   bound as its energy says: the conic is told by the sign of the energy,
