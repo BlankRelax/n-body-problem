@@ -488,7 +488,9 @@ save my_system.toml
   injects it and runs; the verdict (captured / bound, ejected / escaped,
   merged), closest approach, closest miss distance, energy history and
   any displaced bodies update as it flies. The outcome sweep runs a grid
-  of from-infinity experiments on a copy of the system.
+  of from-infinity experiments on a copy of the system; its "give up
+  after" must be a positive time, as the shell's `sweep` requires of
+  `maxtime`.
 * **Bottom:** clock, step counts, energy and virial ratio, relative drifts
   of energy / momentum / angular momentum, a warning, while the run is
   on, when the speed asks for more steps than a frame's 30 ms can take
@@ -565,7 +567,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 204 unit tests and a doctest, among them:
+`cargo test --workspace` runs 211 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -921,4 +923,7 @@ feature.
   panel" box were clipped away, with no way to switch them on; the speed
   slider and the drop-downs, which egui lays out in whatever room the row
   has left, are measured and allocated whole), while a window with room
-  for the bar shows it on one row.
+  for the bar shows it on one row, and the outcome sweep refuses a "give
+  up after" of zero or less, as the shell's `sweep` refuses `maxtime=0`,
+  where every cell of the grid ended before its first step and came out
+  a question mark without a word.

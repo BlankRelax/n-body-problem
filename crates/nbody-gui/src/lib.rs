@@ -2222,6 +2222,13 @@ impl App {
     }
 
     fn run_sweep(&mut self) {
+        // As the shell's `sweep` requires of `maxtime` and `nbody sweep` of
+        // `--max-time`: given no time, every cell ended before its first
+        // step and the grid came out all question marks, without a word.
+        if !(self.p_max_time > 0.0 && self.p_max_time.is_finite()) {
+            self.error = Some(format!("give up after must be a positive finite time, not {}", self.p_max_time));
+            return;
+        }
         let template = match self.projectile_spec() {
             Ok(s) => s,
             Err(e) => {
@@ -3573,6 +3580,30 @@ mod tests {
         let t = app.approach_time().expect("an approach");
         assert!((t / YEAR - 32.0).abs() < 1.0, "{} yr", t / YEAR);
         assert!(panel(&mut app).contains(&format!(" after {}, deflection", app.fmt_time(t))));
+    }
+
+    /// The sweep's "give up after" must be a positive finite time, as the
+    /// shell's `sweep` requires of `maxtime` and `nbody sweep` of
+    /// `--max-time`: given zero or less, every cell ran for no time at all
+    /// and the grid came out all question marks, with nothing to say why.
+    /// The entry is refused with an error and no grid; a positive time runs.
+    #[test]
+    fn the_sweep_refuses_a_give_up_time_that_is_not_positive() {
+        let mut app = App::new();
+        app.load_scenario(presets::preset("projectile-flyby").expect("preset"), "Comet flyby".into());
+        (app.sweep_n, app.sweep_nv) = (2, 1);
+        for bad in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+            app.p_max_time = bad;
+            app.run_sweep();
+            assert!(app.sweep_result.is_empty(), "{bad}: {}", app.sweep_result);
+            assert!(app.error.as_deref().is_some_and(|e| e.contains("give up after") && e.contains("positive")), "{bad}: {:?}", app.error);
+            app.error = None;
+        }
+        app.p_max_time = 100.0;
+        app.run_sweep();
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(app.sweep_result.lines().count(), 2, "{}", app.sweep_result);
+        assert!(app.sweep_result.contains("b from") && app.sweep_result.contains(" | "), "{}", app.sweep_result);
     }
 
     /// Mass units read as names, not as the scenario file's key.
