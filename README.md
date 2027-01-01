@@ -104,6 +104,10 @@ integration loop is live), and when nothing has been written to the
 console at the error or warning level, no exception has gone uncaught and
 no request has failed; a build that is missing its module, or a binding
 that starts printing a deprecation notice, fails it within a few seconds.
+On the static site the check then calls the module's `stop()` and
+`start()` from the page, as a site that embeds the build does when it
+swaps its content: `stop()` must leave the container empty, two `start`s
+made at once must leave one simulator, and that one must run.
 `WINDOW=<width>x<height>` opens the pages in a window of that size instead
 of Playwright's 1280×720: at a phone's `390x844` the side panels start
 hidden and the top bar wraps onto several rows, and the same checks
@@ -844,8 +848,13 @@ feature.
   and move the picture over a second of running, with nothing on the
   console at the error or warning level, no uncaught exception and no
   failed request, in a laptop's window and (`WINDOW=390x844`) a phone's.
-  The CI workflow runs it both ways after the formatter, clippy on both
-  targets and the tests, on every push.
+  On the static site, whose module the page can import again, the check
+  then calls `stop()` and `start()` as the website's page does when it
+  swaps its content, and requires `stop()` to leave the container empty
+  (no canvas, no `nbody-host` or `nbody-fill` class, no keyboard relay),
+  two `start`s made at once to leave exactly one simulator, and that one
+  to run as the first did. The CI workflow runs it both ways after the
+  formatter, clippy on both targets and the tests, on every push.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),
