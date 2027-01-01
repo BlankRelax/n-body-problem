@@ -196,12 +196,19 @@ fn parse_positive(s: &str, what: &str) -> Result<f64> {
     Ok(x)
 }
 
+/// A vector, each component a finite number: `pos=inf,0,0` or
+/// `vel=0,nan,0` (which `parse` reads as infinity and NaN) put a body at
+/// infinity, and the energy and every force with it read NaN from then on.
 fn parse_vec3(s: &str, what: &str) -> Result<Vec3> {
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
         bail!("{what}: expected x,y,z, got '{s}'");
     }
-    Ok(Vec3::new(parse_f64(parts[0], what)?, parse_f64(parts[1], what)?, parse_f64(parts[2], what)?))
+    let v = Vec3::new(parse_f64(parts[0], what)?, parse_f64(parts[1], what)?, parse_f64(parts[2], what)?);
+    if !v.is_finite() {
+        bail!("{what}: every component must be a finite number, got '{s}'");
+    }
+    Ok(v)
 }
 
 fn parse_material(s: &str) -> Result<Material> {
@@ -1022,6 +1029,50 @@ mod tests {
         let snowball = sh.sim.system.find("Snowball").unwrap();
         assert_eq!(snowball.material(), &Material::Ice);
         assert!(snowball.velocity.y > 0.0 && snowball.velocity.y.abs() > snowball.velocity.x.abs(), "{}", snowball.velocity);
+    }
+
+    /// A number typed as `inf`, `nan` or `1e400` (which reads as infinity)
+    /// is refused wherever it would put a body at NaN, with nothing
+    /// changed: `add X pos=inf,0,0` put a body at infinity, and every
+    /// force and the energy read NaN from the next step on, as did `set`
+    /// with such a velocity, an `orbit` of infinite inclination and a
+    /// `projectile` of infinite speed, impact parameter or start distance,
+    /// which was injected at NaN with "periapsis NaN after NaN".
+    #[test]
+    fn numbers_that_would_put_a_body_at_nan_are_refused() {
+        let mut sh = shell("projectile-capture");
+        let n = sh.sim.system.len();
+        let sun = sh.sim.system.find("Sun").unwrap().clone();
+        for (line, words) in [
+            ("add X mass=1e-6 pos=inf,0,0", vec!["pos", "finite"]),
+            ("add X mass=1e-6 vel=0,nan,0", vec!["vel", "finite"]),
+            ("add X mass=1e-6 pos=1e400,0,0", vec!["pos", "finite"]),
+            ("set Sun vel=0,nan,0", vec!["vel", "finite"]),
+            ("set Sun pos=-inf,0,0", vec!["pos", "finite"]),
+            ("orbit Jupiter around Sun a=5.2 i=inf", vec!["inclination must be a finite angle"]),
+            ("orbit Jupiter around Sun a=5.2 e=nan", vec!["eccentricity must be non-negative and finite"]),
+            ("add X mass=1e-6 orbit=Sun,2,0.1,inf", vec!["inclination must be a finite angle"]),
+            ("projectile vinf=inf", vec!["excess speed must be positive and finite"]),
+            ("projectile vinf=1e400", vec!["excess speed must be positive and finite"]),
+            ("projectile b=inf", vec!["impact parameter must be non-negative and finite"]),
+            ("projectile dist=inf", vec!["start distance must be positive and finite"]),
+            ("projectile dir=inf,0,0", vec!["dir", "finite"]),
+            ("projectile offset=0,nan,0", vec!["offset", "finite"]),
+        ] {
+            let e = sh.execute(line).unwrap_err().to_string();
+            for w in words {
+                assert!(e.contains(w), "{line}: {e:?} does not mention {w:?}");
+            }
+            assert_eq!(sh.sim.system.len(), n, "{line}: changed the bodies");
+            assert_eq!(sh.sim.system.find("Sun").unwrap(), &sun, "{line}: moved the Sun");
+            assert!(sh.sim.trackers.is_empty(), "{line}: launched a projectile");
+        }
+        assert!(sh.sim.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
+        assert!(sh.sim.energy_error().is_finite());
+        // Finite numbers still go through, the launch along its direction.
+        assert!(sh.execute("add X mass=1e-6 pos=30,0,0 vel=0,1,0").unwrap());
+        assert!(sh.execute("projectile dir=0,1,0 offset=1,0,0").unwrap());
+        assert_eq!((sh.sim.system.len(), sh.sim.trackers.len()), (n + 2, 1));
     }
 
     /// A geometric range needs positive bounds; it must not fall back to

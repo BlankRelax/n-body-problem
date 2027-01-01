@@ -13,12 +13,14 @@ use std::f64::consts::PI;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum OrbitError {
-    #[error("gravitational parameter must be positive (got {0})")]
+    #[error("gravitational parameter must be positive and finite (got {0})")]
     NonPositiveMu(f64),
-    #[error("eccentricity must be non-negative (got {0})")]
+    #[error("eccentricity must be non-negative and finite (got {0})")]
     BadEccentricity(f64),
     #[error("semi-major axis must be non-zero and finite (got {0})")]
     BadSemiMajorAxis(f64),
+    #[error("{0} must be a finite angle (got {1})")]
+    BadAngle(&'static str, f64),
     #[error("exactly parabolic orbits (e = 1) have no semi-major axis; use e = 1 ± 1e-9")]
     Parabolic,
     #[error("true anomaly {0} rad is beyond the asymptote of this hyperbola")]
@@ -103,15 +105,31 @@ fn perifocal_to_inertial(el: &Elements, v: Vec3) -> Vec3 {
 }
 
 /// Position and velocity relative to the focus for the given elements.
+///
+/// Every element, and `mu`, must be a finite number (NaN fails each test
+/// below, as it fails every comparison): an infinite eccentricity or
+/// angle, which a scenario file can write as `inf` and a drag value take
+/// as typed, gave a state of NaN or infinity that the barycentric shift
+/// then spread over every body, and nothing said so.
 pub fn state_from_elements(mu: f64, el: &Elements) -> Result<(Vec3, Vec3), OrbitError> {
-    if mu.is_nan() || mu <= 0.0 {
+    if !(mu > 0.0 && mu.is_finite()) {
         return Err(OrbitError::NonPositiveMu(mu));
     }
-    if el.e.is_nan() || el.e < 0.0 {
+    if !(el.e >= 0.0 && el.e.is_finite()) {
         return Err(OrbitError::BadEccentricity(el.e));
     }
     if el.a == 0.0 || !el.a.is_finite() {
         return Err(OrbitError::BadSemiMajorAxis(el.a));
+    }
+    for (name, value) in [
+        ("inclination", el.inclination),
+        ("longitude of the ascending node", el.raan),
+        ("argument of periapsis", el.arg_periapsis),
+        ("true anomaly", el.true_anomaly),
+    ] {
+        if !value.is_finite() {
+            return Err(OrbitError::BadAngle(name, value));
+        }
     }
     if (el.e - 1.0).abs() < 1e-12 {
         return Err(OrbitError::Parabolic);
@@ -668,6 +686,37 @@ mod tests {
                 assert!(h.is_finite() && residual(h, e, m) < 1e-13 * h.max(1.0), "e={e} M={m}: H={h}");
             }
         }
+    }
+
+    /// An element that is not finite is refused by name rather than placed
+    /// at NaN: a scenario file can write `inf` and `nan`, and a drag value
+    /// takes them as typed. The sign tests stand, and a finite set of
+    /// elements, a hyperbola's negative `a` among them, still builds.
+    #[test]
+    fn elements_that_are_not_finite_are_refused() {
+        let good = Elements { a: 2.0, e: 0.3, inclination: 0.4, raan: 1.0, arg_periapsis: 2.0, true_anomaly: 0.5 };
+        assert!(state_from_elements(1.0, &good).is_ok());
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let e = state_from_elements(1.0, &Elements { e: bad, ..good }).unwrap_err();
+            assert!(matches!(e, OrbitError::BadEccentricity(x) if x.is_nan() == bad.is_nan()), "{e:?}");
+            assert!(e.to_string().contains("eccentricity must be non-negative and finite"), "{e}");
+            for (name, el) in [
+                ("inclination", Elements { inclination: bad, ..good }),
+                ("longitude of the ascending node", Elements { raan: bad, ..good }),
+                ("argument of periapsis", Elements { arg_periapsis: bad, ..good }),
+                ("true anomaly", Elements { true_anomaly: bad, ..good }),
+            ] {
+                let e = state_from_elements(1.0, &el).unwrap_err();
+                assert!(matches!(e, OrbitError::BadAngle(n, x) if n == name && x.is_nan() == bad.is_nan()), "{name}: {e:?}");
+                assert!(e.to_string().starts_with(&format!("{name} must be a finite angle")), "{e}");
+            }
+            assert!(matches!(state_from_elements(1.0, &Elements { a: bad, ..good }), Err(OrbitError::BadSemiMajorAxis(_))));
+            assert!(matches!(state_from_elements(bad, &good), Err(OrbitError::NonPositiveMu(_))), "mu = {bad}");
+        }
+        assert!(matches!(state_from_elements(1.0, &Elements { e: -0.1, ..good }), Err(OrbitError::BadEccentricity(_))));
+        assert!(matches!(state_from_elements(0.0, &good), Err(OrbitError::NonPositiveMu(_))));
+        let (r, v) = state_from_elements(1.0, &Elements { a: -2.0, e: 1.5, ..good }).unwrap();
+        assert!(r.is_finite() && v.is_finite());
     }
 
     #[test]

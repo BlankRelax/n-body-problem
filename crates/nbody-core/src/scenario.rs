@@ -375,6 +375,11 @@ fn structure_of(
     build_structure(label, mass.map(|m| m * u.mass), radius.map(|r| r * u.length), material.clone(), core.clone(), layers)
 }
 
+/// A vector as a scenario file writes it, for an error about one.
+fn array(v: Vec3) -> String {
+    format!("[{}, {}, {}]", v.x, v.y, v.z)
+}
+
 fn parse_force(name: &str, theta: f64) -> Result<ForceMethod, ScenarioError> {
     match name.trim().to_ascii_lowercase().as_str() {
         "direct" | "n2" | "exact" => Ok(ForceMethod::Direct),
@@ -420,6 +425,34 @@ impl Scenario {
         if let Some(t) = self.projectile.as_ref().and_then(|p| p.max_time).filter(|t| !positive(*t)) {
             return Err(ScenarioError::Projectile(format!("max_time must be positive and finite, got {t}")));
         }
+        // A number that would put a body at NaN or infinity is refused
+        // where it is given, naming it: an infinite `g` made every
+        // acceleration infinite, an infinite or NaN position, velocity,
+        // eccentricity or angle (a TOML file writes them as `inf` and
+        // `nan`) a body at NaN, which the barycentric shift then spread
+        // over every other body, and an infinite `v_infinity` or
+        // `start_distance` a projectile at NaN.
+        if let Some(gu) = self.simulation.g.filter(|g| !g.is_finite()) {
+            return Err(ScenarioError::Simulation(format!("g must be a finite number, got {gu}")));
+        }
+        if let Some(p) = &self.projectile {
+            use ScenarioError::Projectile;
+            if !positive(p.v_infinity) {
+                return Err(Projectile(format!("v_infinity must be positive and finite, got {}", p.v_infinity)));
+            }
+            if !(p.impact_parameter >= 0.0 && p.impact_parameter.is_finite()) {
+                return Err(Projectile(format!("impact_parameter must be non-negative and finite, got {}", p.impact_parameter)));
+            }
+            if let Some(d) = p.start_distance.filter(|d| !positive(*d)) {
+                return Err(Projectile(format!("start_distance must be positive and finite, got {d}")));
+            }
+            if p.direction.try_normalized().is_none() {
+                return Err(Projectile(format!("direction must be a non-zero finite vector, got {}", array(p.direction))));
+            }
+            if let Some(o) = p.offset_direction.filter(|o| !o.is_finite()) {
+                return Err(Projectile(format!("offset_direction must be finite, got {}", array(o))));
+            }
+        }
         let g = match self.simulation.g {
             Some(gu) => gu * u.length.powi(3) / (u.mass * u.time * u.time),
             None => G_SI,
@@ -453,6 +486,12 @@ impl Scenario {
                 let mu = g * (primary.mass() + structure.mass());
                 let nu = match (o.true_anomaly, o.mean_anomaly) {
                     (Some(t), _) => t.to_radians(),
+                    // Kepler's equation has no root for an infinite or NaN
+                    // mean anomaly; the solver would return NaN and the
+                    // error below would name the true anomaly instead.
+                    (None, Some(m)) if !m.is_finite() => {
+                        return Err(err(format!("orbit: mean_anomaly must be a finite angle, got {m}")));
+                    }
                     (None, Some(m)) => orbit::mean_to_true_anomaly(m.to_radians(), o.e),
                     (None, None) => 0.0,
                 };
@@ -467,7 +506,15 @@ impl Scenario {
                 let (r, v) = orbit::state_from_elements(mu, &el).map_err(|e| err(e.to_string()))?;
                 (primary.position + r, primary.velocity + v)
             } else {
-                (spec.position.unwrap_or(Vec3::ZERO) * u.length, spec.velocity.unwrap_or(Vec3::ZERO) * u.velocity())
+                let position = spec.position.unwrap_or(Vec3::ZERO);
+                let velocity = spec.velocity.unwrap_or(Vec3::ZERO);
+                if !position.is_finite() {
+                    return Err(err(format!("position must be finite, got {}", array(position))));
+                }
+                if !velocity.is_finite() {
+                    return Err(err(format!("velocity must be finite, got {}", array(velocity))));
+                }
+                (position * u.length, velocity * u.velocity())
             };
             let body = Body::new(name.clone(), structure, position, velocity).with_kind(spec.kind.unwrap_or_default());
             system.add(body);
@@ -905,6 +952,62 @@ orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
             .unwrap();
             assert_eq!(ok.config.force, ForceMethod::BarnesHut { theta: good });
         }
+    }
+
+    /// A number that would put a body at NaN or infinity is refused when
+    /// the file is built, naming the key: TOML writes infinity and NaN as
+    /// `inf` and `nan`, and a position, velocity, eccentricity, angle or
+    /// mean anomaly so given made a body of NaN, which the barycentric
+    /// shift then spread over every other body, while an infinite `g`
+    /// made every acceleration infinite and an infinite `v_infinity` or
+    /// `start_distance` a projectile at NaN ("periapsis NaN after NaN").
+    /// The same keys given finite still build, the direction normalised
+    /// as before.
+    #[test]
+    fn numbers_that_would_put_a_body_at_nan_are_refused() {
+        let file = |bodies: &str, extra: &str| {
+            format!("[units]\nlength = \"au\"\nmass = \"solar\"\ntime = \"year\"\n{extra}\n[[bodies]]\nname = \"Sun\"\nmass = 1\n{bodies}")
+        };
+        let refused = |text: &str, words: &[&str]| {
+            let e = Scenario::from_toml(text).unwrap_or_else(|e| panic!("{text}: {e}")).build().expect_err(text).to_string();
+            for w in words {
+                assert!(e.contains(w), "{e:?} does not mention {w:?} for {text}");
+            }
+        };
+        let planet = |state: &str| format!("[[bodies]]\nname = \"P\"\nmass = 1e-6\n{state}\n");
+        for bad in ["inf", "-inf", "nan"] {
+            // The number as the error writes it (Rust spells NaN so).
+            let shown = &bad.parse::<f64>().unwrap().to_string();
+            refused(&file(&planet(&format!("position = [{bad}, 0, 0]")), ""), &["P", "position must be finite", shown]);
+            refused(&file(&planet(&format!("velocity = [0, {bad}, 0]")), ""), &["P", "velocity must be finite", shown]);
+            let orbit = |element: &str| planet(&format!("orbit = {{ around = \"Sun\", a = 1, {element} }}"));
+            refused(&file(&orbit(&format!("e = {bad}")), ""), &["P", "eccentricity must be non-negative and finite"]);
+            refused(&file(&orbit(&format!("inclination = {bad}")), ""), &["P", "inclination must be a finite angle"]);
+            refused(&file(&orbit(&format!("raan = {bad}")), ""), &["P", "ascending node must be a finite angle"]);
+            refused(&file(&orbit(&format!("arg_periapsis = {bad}")), ""), &["P", "argument of periapsis must be a finite angle"]);
+            refused(&file(&orbit(&format!("true_anomaly = {bad}")), ""), &["P", "true anomaly must be a finite angle"]);
+            refused(&file(&orbit(&format!("mean_anomaly = {bad}")), ""), &["P", "mean_anomaly must be a finite angle", shown]);
+            refused(&file("", &format!("[simulation]\ng = {bad}")), &["g must be a finite number", shown]);
+            let projectile = |key: &str| file("", &format!("[projectile]\nmass = 1e-6\n{key}"));
+            refused(&projectile(&format!("v_infinity = {bad}")), &["projectile", "v_infinity must be positive and finite", shown]);
+            refused(&projectile(&format!("impact_parameter = {bad}")), &["projectile", "impact_parameter must be non-negative and finite"]);
+            refused(&projectile(&format!("start_distance = {bad}")), &["projectile", "start_distance must be positive and finite"]);
+            refused(&projectile(&format!("direction = [{bad}, 0, 0]")), &["projectile", "direction must be a non-zero finite vector"]);
+            refused(&projectile(&format!("offset_direction = [0, {bad}, 0]")), &["projectile", "offset_direction must be finite"]);
+        }
+        refused(&file("", "[projectile]\nmass = 1e-6\nv_infinity = 0"), &["v_infinity must be positive and finite, got 0"]);
+        refused(&file("", "[projectile]\nmass = 1e-6\nimpact_parameter = -1"), &["impact_parameter must be non-negative and finite"]);
+        refused(&file("", "[projectile]\nmass = 1e-6\nstart_distance = 0"), &["start_distance must be positive and finite"]);
+        refused(&file("", "[projectile]\nmass = 1e-6\ndirection = [0, 0, 0]"), &["direction must be a non-zero finite vector"]);
+        let ok = Scenario::from_toml(&file(
+            &planet("orbit = { around = \"Sun\", a = 1, e = 0.1, inclination = 2, raan = 3, arg_periapsis = 4, mean_anomaly = 5 }"),
+            "[simulation]\ng = 39.5\n[projectile]\nmass = 1e-6\nv_infinity = 1\nimpact_parameter = 2\nstart_distance = 30\ndirection = [2, 0, 0]\noffset_direction = [0, 1, 0]",
+        ))
+        .unwrap()
+        .build()
+        .unwrap();
+        assert!(ok.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
+        assert_eq!(ok.projectile.unwrap().direction, Vec3::new(2.0, 0.0, 0.0));
     }
 
     /// A misspelt key is refused by name instead of silently falling back

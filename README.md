@@ -308,8 +308,11 @@ both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
 `radius`, `material` or `core` they already fix, a `core` without both
 the `mass` and the `radius` the two-layer fit needs, a negative
-`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, or a
-`duration` or `max_time` that is not positive. The unit names in
+`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, a
+`duration` or `max_time` that is not positive, or a number that would put
+a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
+`g`, `v_infinity`, `impact_parameter` or `start_distance` written as `inf`
+or `nan`. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -567,7 +570,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 211 unit tests and a doctest, among them:
+`cargo test --workspace` runs 216 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -686,6 +689,26 @@ feature.
   the file is built, as `nbody run --duration` and `--max-time` refuse
   such a value and the shell's `force bh,theta` refuses such an angle;
   `theta = 0`, exact summation through the tree, is allowed.
+* **A number that is not finite is refused wherever it would put a body
+  at NaN.** TOML writes infinity and NaN as `inf` and `nan`, the command
+  line and the shell read `1e400` as infinity, and the GUI's drag values
+  take them as typed. A `position`, `velocity`, eccentricity, angle or
+  mean anomaly so given made a body of NaN, which the barycentric shift
+  then spread over every other body; an infinite `g` made every
+  acceleration infinite; `--v-inf inf` injected a projectile at NaN
+  ("periapsis NaN au after NaN year"), `--distance inf` one at
+  `(−inf, NaN, NaN)`, and `--b inf` was refused as a start inside a
+  periapsis of infinity; the shell's `add X pos=inf,0,0` put a body at
+  infinity, the energy and every force NaN from the next step on; and
+  the GUI took such a position or velocity in the body editor and in
+  "Add a body", a launch speed of infinity from the panel's launch point
+  (a body of infinite velocity), and a trail span of infinity, which
+  stopped the trails being sampled at all. Each is refused by name now,
+  by the elements, the approach geometry and the scenario builder, the
+  shell's vectors and the panels, with an error saying what was wrong
+  and nothing changed, a field showing the body's own value again on
+  the next frame; a mass or radius typed so, which snapped back without
+  a word, says why too.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
