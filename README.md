@@ -575,7 +575,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 216 unit tests and a doctest, among them:
+`cargo test --workspace` runs 217 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -593,7 +593,10 @@ feature.
   stated evaluation counts; K steps cost exactly K times that count, plus
   one evaluation to warm the force cache for the kick-first schemes, which
   alone end a step on an evaluation and so alone are asked for the pair
-  statistics an adaptive step reads.
+  statistics an adaptive step reads. The three are symmetric compositions
+  and so time-reversible: a hundred steps round an eccentric orbit and a
+  hundred back with the step negated return the state to rounding, where
+  RK4 comes back with its truncation error, many orders of magnitude more.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
