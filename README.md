@@ -104,6 +104,10 @@ integration loop is live), and when nothing has been written to the
 console at the error or warning level, no exception has gone uncaught and
 no request has failed; a build that is missing its module, or a binding
 that starts printing a deprecation notice, fails it within a few seconds.
+On the static site the check then calls the module's `stop()` and
+`start()` from the page, as a site that embeds the build does when it
+swaps its content: `stop()` must leave the container empty, two `start`s
+made at once must leave one simulator, and that one must run.
 `WINDOW=<width>x<height>` opens the pages in a window of that size instead
 of Playwright's 1280×720: at a phone's `390x844` the side panels start
 hidden and the top bar wraps onto several rows, and the same checks
@@ -308,8 +312,11 @@ both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
 `radius`, `material` or `core` they already fix, a `core` without both
 the `mass` and the `radius` the two-layer fit needs, a negative
-`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, or a
-`duration` or `max_time` that is not positive. The unit names in
+`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, a
+`duration` or `max_time` that is not positive, or a number that would put
+a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
+`g`, `v_infinity`, `impact_parameter` or `start_distance` written as `inf`
+or `nan`. The unit names in
 the comments below each have longer spellings too (`kilometre`,
 `astronomical_unit`, `parsec`, `solar_mass`, `earth_mass`, `hours`,
 `years`, ...); `units.rs` lists them all.
@@ -390,7 +397,8 @@ nbody run <scenario|preset> [--duration T] [--dt] [--integrator] [--collisions]
                             [--output traj.csv] [--samples N] [--save state.toml]
 nbody projectile <scenario|preset> [--v-inf] [--b] [--mass] [--radius] [--material]
                             [--core] [--direction x,y,z] [--offset x,y,z]
-                            [--distance] [--max-time] [--output traj.csv]
+                            [--distance] [--max-time] [--name] [--output traj.csv]
+                            [--samples N]
 nbody sweep <scenario|preset> --b lo:hi:n --v-inf lo:hi:n [--log-b] [--max-time]
                             [--mass] [--radius] [--material] [--json out.json]
 nbody info <scenario|preset>       bodies, osculating elements, Hill radii, Roche limits, suggested dt
@@ -567,7 +575,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 211 unit tests and a doctest, among them:
+`cargo test --workspace` runs 217 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -585,7 +593,10 @@ feature.
   stated evaluation counts; K steps cost exactly K times that count, plus
   one evaluation to warm the force cache for the kick-first schemes, which
   alone end a step on an evaluation and so alone are asked for the pair
-  statistics an adaptive step reads.
+  statistics an adaptive step reads. The three are symmetric compositions
+  and so time-reversible: a hundred steps round an eccentric orbit and a
+  hundred back with the step negated return the state to rounding, where
+  RK4 comes back with its truncation error, many orders of magnitude more.
 * **Earth returns to its starting point** after one year with position error
   < 1e-6 au and energy error < 1e-10.
 * **Kepler element round trips** (elliptic and hyperbolic, all angles) and
@@ -686,6 +697,26 @@ feature.
   the file is built, as `nbody run --duration` and `--max-time` refuse
   such a value and the shell's `force bh,theta` refuses such an angle;
   `theta = 0`, exact summation through the tree, is allowed.
+* **A number that is not finite is refused wherever it would put a body
+  at NaN.** TOML writes infinity and NaN as `inf` and `nan`, the command
+  line and the shell read `1e400` as infinity, and the GUI's drag values
+  take them as typed. A `position`, `velocity`, eccentricity, angle or
+  mean anomaly so given made a body of NaN, which the barycentric shift
+  then spread over every other body; an infinite `g` made every
+  acceleration infinite; `--v-inf inf` injected a projectile at NaN
+  ("periapsis NaN au after NaN year"), `--distance inf` one at
+  `(−inf, NaN, NaN)`, and `--b inf` was refused as a start inside a
+  periapsis of infinity; the shell's `add X pos=inf,0,0` put a body at
+  infinity, the energy and every force NaN from the next step on; and
+  the GUI took such a position or velocity in the body editor and in
+  "Add a body", a launch speed of infinity from the panel's launch point
+  (a body of infinite velocity), and a trail span of infinity, which
+  stopped the trails being sampled at all. Each is refused by name now,
+  by the elements, the approach geometry and the scenario builder, the
+  shell's vectors and the panels, with an error saying what was wrong
+  and nothing changed, a field showing the body's own value again on
+  the next frame; a mass or radius typed so, which snapped back without
+  a word, says why too.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -821,8 +852,13 @@ feature.
   and move the picture over a second of running, with nothing on the
   console at the error or warning level, no uncaught exception and no
   failed request, in a laptop's window and (`WINDOW=390x844`) a phone's.
-  The CI workflow runs it both ways after the formatter, clippy on both
-  targets and the tests, on every push.
+  On the static site, whose module the page can import again, the check
+  then calls `stop()` and `start()` as the website's page does when it
+  swaps its content, and requires `stop()` to leave the container empty
+  (no canvas, no `nbody-host` or `nbody-fill` class, no keyboard relay),
+  two `start`s made at once to leave exactly one simulator, and that one
+  to run as the first did. The CI workflow runs it both ways after the
+  formatter, clippy on both targets and the tests, on every push.
 * **GUI logic** runs headless: editing dt or η keeps the scenario's floor on
   adaptive steps, merely selecting a body does not mark the system as
   edited (which would discard the integrator's force cache every frame),

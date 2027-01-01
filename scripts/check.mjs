@@ -24,6 +24,15 @@
 // headless browser without a GPU reads the WebGL canvas back to the
 // processor to composite it and says so, which tells nothing about the page.
 //
+// On the static site, whose module the page can import again, the check
+// then calls the module's `stop()` and `start()` as a page that swaps its
+// content in place does (the website embeds the build that way, and React
+// in development mounts, unmounts and mounts again): `stop()` must take
+// the canvas, the container's classes and eframe's keyboard relay down and
+// leave the container empty, two `start`s made at once must leave exactly
+// one simulator, and that one must run as the first did. The one-file page
+// inlines its module and cannot be asked.
+//
 // WINDOW=<width>x<height> opens the pages at that size instead of the
 // 1280×720 of Playwright's default window: `WINDOW=390x844` is a phone
 // held upright, where the side panels start hidden and the top bar wraps
@@ -48,8 +57,11 @@ const SITES = {
   '/': join(ROOT, 'dist'),
   '/single/': join(ROOT, 'dist-single'),
 };
+// `module` is the URL the page's own script imported the bindings from;
+// importing it again gives the same instance, whose `stop` and `start`
+// act on the simulator the page started.
 const PAGES = [
-  { url: '/index.html', label: 'dist/index.html' },
+  { url: '/index.html', label: 'dist/index.html', module: '/pkg/nbody_gui.js' },
   { url: '/single/n-body-problem.html', label: 'dist-single/n-body-problem.html' },
 ];
 // The window the pages are opened in: WINDOW=<width>x<height>, or
@@ -145,7 +157,7 @@ async function compare(page, before, after) {
 const browser = await chromium.launch();
 let failures = 0;
 try {
-  for (const { url, label } of PAGES) {
+  for (const { url, label, module } of PAGES) {
     const page = await browser.newPage({ viewport: VIEWPORT });
     const problems = [];
     const seen = [];
@@ -164,10 +176,10 @@ try {
       }
     });
 
-    const started = Date.now();
-    let summary = '';
-    try {
-      await page.goto(origin + url, { waitUntil: 'load' });
+    // Waits for the simulator to be up, lets its first frames draw, runs
+    // it for a moment and measures the picture: how much of the screenshot
+    // the interface covers, and how much of it the run changed.
+    const exercise = async () => {
       // Up: `start()` has resolved and the first frame has sized the canvas.
       // Given up: the page's own fallback text stands where the canvas was.
       await page.waitForFunction(
@@ -184,7 +196,7 @@ try {
       if ((await canvas.count()) === 0) {
         throw new Error('the simulator did not start');
       }
-      const startup = (Date.now() - started) / 1000;
+      const upAt = Date.now();
       // Let the first frames draw, then run the simulation for a moment:
       // space toggles run and pause once the canvas has the keyboard.
       await page.waitForTimeout(RUN_MS / 3);
@@ -195,7 +207,15 @@ try {
       await page.waitForTimeout(RUN_MS);
       const after = (await page.screenshot()).toString('base64');
       const size = await canvas.evaluate((c) => ({ width: c.width, height: c.height }));
-      const { drawn, moved } = await compare(page, before, after);
+      return { upAt, size, ...(await compare(page, before, after)) };
+    };
+
+    const started = Date.now();
+    let summary = '';
+    try {
+      await page.goto(origin + url, { waitUntil: 'load' });
+      const { upAt, size, drawn, moved } = await exercise();
+      const startup = (upAt - started) / 1000;
       if (drawn < MIN_DRAWN) {
         problems.push(`the canvas shows one flat colour: ${(100 * drawn).toFixed(2)}% of the screenshot differs from its corner`);
       }
@@ -205,6 +225,43 @@ try {
       summary = `window ${VIEWPORT.width}×${VIEWPORT.height}, canvas ${size.width}×${size.height}, up after ${startup.toFixed(
         1,
       )} s, ${(100 * drawn).toFixed(0)}% drawn, ${(100 * moved).toFixed(2)}% changed over ${RUN_MS} ms of running`;
+      if (module) {
+        // The embedding contract: `stop()` takes everything down and
+        // leaves the container as it was, ready for the page's own text...
+        const stopped = await page.evaluate(async (url) => {
+          const { stop } = await import(url);
+          stop();
+          const game = document.getElementById('game');
+          return {
+            canvases: game.querySelectorAll('canvas').length,
+            host: game.classList.contains('nbody-host'),
+            fill: game.classList.contains('nbody-fill'),
+            inputs: document.querySelectorAll('body > input').length,
+            text: game.textContent.trim(),
+          };
+        }, module);
+        if (stopped.canvases !== 0 || stopped.host || stopped.fill || stopped.inputs !== 0 || stopped.text !== '') {
+          problems.push(`stop() left something behind: ${JSON.stringify(stopped)}`);
+        }
+        // ...and `start` brings the simulator back, one of it for two
+        // calls made at once, as a page that mounts twice makes them.
+        const restarted = await page.evaluate(async (url) => {
+          const { start } = await import(url);
+          const game = document.getElementById('game');
+          await Promise.all([start(game), start(game)]);
+          return { canvases: game.querySelectorAll('canvas').length, host: game.classList.contains('nbody-host') };
+        }, module);
+        if (restarted.canvases !== 1 || !restarted.host) {
+          problems.push(`start() after stop() did not leave one simulator: ${JSON.stringify(restarted)}`);
+        }
+        const again = await exercise();
+        if (again.moved < MIN_MOVED) {
+          problems.push(
+            `the picture did not change over ${RUN_MS} ms of running after stop() and start(): ${(100 * again.moved).toFixed(3)}% of the pixels differ`,
+          );
+        }
+        summary += `, running again after stop() and start() (${(100 * again.moved).toFixed(2)}% changed)`;
+      }
     } catch (err) {
       const text = await page.locator('#game').textContent().catch(() => '');
       problems.push(`${err.message.split('\n')[0]}${text?.trim() ? ` (the page says: ${text.trim()})` : ''}`);

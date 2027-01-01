@@ -403,6 +403,18 @@ impl Frame {
 /// the system generation, the clock, `G` and the softening.
 type DiagKey = (u64, u64, f64, f64, f64);
 
+/// What one frame of the body editor changed, in the scenario's units:
+/// each field the user touched, and nothing else.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct BodyEdit {
+    mass: Option<f64>,
+    radius: Option<f64>,
+    material: Option<Material>,
+    kind: Option<BodyKind>,
+    position: Option<[f64; 3]>,
+    velocity: Option<[f64; 3]>,
+}
+
 pub struct App {
     sim: Simulation,
     scenario: Scenario,
@@ -1005,6 +1017,20 @@ impl App {
         self.apply_timestep();
     }
 
+    /// The trail span has been edited: a span of zero or less is lifted to
+    /// the smallest one, as before, and one that is not finite goes back
+    /// to `before`, with an error saying so. Typed as infinity, the span
+    /// made the interval between trail samples infinite, so the trails
+    /// stopped where they were and never grew again.
+    fn trail_span_edited(&mut self, before: f64) {
+        if self.trail_span.is_finite() {
+            self.trail_span = self.trail_span.max(1e-9);
+        } else {
+            self.error = Some(format!("the trail span must be a finite time, not {}", self.trail_span));
+            self.trail_span = before;
+        }
+    }
+
     fn apply_timestep(&mut self) {
         let policy = if self.adaptive {
             let dt_max = self.fixed_dt * self.units.time;
@@ -1173,8 +1199,9 @@ impl App {
             ui.checkbox(&mut self.show_labels, "labels");
             ui.checkbox(&mut self.show_trails, "trails");
             ui.label("spanning");
+            let span_before = self.trail_span;
             if drag(ui, &mut self.trail_span, 1e-9).on_hover_text("simulated time the trails cover").changed() {
-                self.trail_span = self.trail_span.max(1e-9);
+                self.trail_span_edited(span_before);
             }
             ui.label(&self.unit_spec.time);
             ui.separator();
@@ -1491,35 +1518,16 @@ impl App {
         if rename && self.commit_rename() {
             changed = true;
         }
-        // Borrow the body mutably only when something was edited: `get_mut`
-        // marks the system as modified, which throws away the integrator's
-        // cached accelerations, so doing it on every frame a body is merely
-        // selected would cost a force evaluation per frame.
-        if mass_changed || radius_changed || material_changed || new_kind != body.kind || pos_changed || vel_changed {
-            let b = self.sim.system.get_mut(id).unwrap();
-            if mass_changed && new_mass > 0.0 {
-                let _ = b.set_mass(new_mass * u_mass);
-                changed = true;
-            }
-            if radius_changed && new_radius > 0.0 {
-                let _ = b.set_radius(new_radius * u_len);
-                changed = true;
-            }
-            if material_changed {
-                let _ = b.set_material(new_material);
-                changed = true;
-            }
-            if new_kind != b.kind {
-                b.kind = new_kind;
-            }
-            if pos_changed {
-                b.position = Vec3::new(pos[0], pos[1], pos[2]) * u_len;
-                changed = true;
-            }
-            if vel_changed {
-                b.velocity = Vec3::new(vel[0], vel[1], vel[2]) * u_vel;
-                changed = true;
-            }
+        let edit = BodyEdit {
+            mass: mass_changed.then_some(new_mass),
+            radius: radius_changed.then_some(new_radius),
+            material: material_changed.then_some(new_material),
+            kind: (new_kind != body.kind).then_some(new_kind),
+            position: pos_changed.then_some(pos),
+            velocity: vel_changed.then_some(vel),
+        };
+        if self.apply_body_edit(id, edit) {
+            changed = true;
         }
         let body = self.sim.system.get(id).unwrap().clone();
         let s = body.structure();
@@ -1674,6 +1682,79 @@ impl App {
         }
     }
 
+    /// Apply one frame's edits to body `id`; true if any was. The body is
+    /// borrowed mutably only when something was edited: `get_mut` marks
+    /// the system as modified, which throws away the integrator's cached
+    /// accelerations, so doing it on every frame a body is merely selected
+    /// would cost a force evaluation per frame. An entry that is not
+    /// finite is refused with an error saying why, and the field shows
+    /// the body's own value again on the next frame: a drag value takes
+    /// `inf`, `nan` and `1e400` (which reads as infinity) as typed, and a
+    /// position or velocity so typed put the body there, every force,
+    /// energy and position NaN from the next step on, with nothing to say
+    /// why and no way back but Reset, while a mass or radius so typed was
+    /// refused by the structure and passed over here in silence. A mass
+    /// or radius of zero or less is still passed over without a word: the
+    /// drag value applies each keystroke, so "0" is what the field reads
+    /// while "0.5" is being typed.
+    fn apply_body_edit(&mut self, id: BodyId, edit: BodyEdit) -> bool {
+        let (u_len, u_mass, u_vel) = (self.units.length, self.units.mass, self.units.velocity());
+        // The state is checked before the body is borrowed, so a refused
+        // entry leaves the system unmarked.
+        let mut error = None;
+        let mut finite = |what: &str, v: Option<[f64; 3]>| {
+            let v = Vec3::from(v?);
+            if v.is_finite() {
+                Some(v)
+            } else {
+                error = Some(format!("the {what} must be finite, not [{}, {}, {}]", v.x, v.y, v.z));
+                None
+            }
+        };
+        let position = finite("position", edit.position);
+        let velocity = finite("velocity", edit.velocity);
+        if error.is_some() {
+            self.error = error;
+        }
+        if edit.mass.is_none()
+            && edit.radius.is_none()
+            && edit.material.is_none()
+            && edit.kind.is_none()
+            && position.is_none()
+            && velocity.is_none()
+        {
+            return false;
+        }
+        let Some(b) = self.sim.system.get_mut(id) else { return false };
+        let mut changed = false;
+        let mut outcome = |result: Result<(), structure::StructureError>| match result {
+            Ok(()) => changed = true,
+            Err(e) => self.error = Some(e.to_string()),
+        };
+        if let Some(m) = edit.mass.filter(|m| *m > 0.0 || m.is_nan()) {
+            outcome(b.set_mass(m * u_mass));
+        }
+        if let Some(r) = edit.radius.filter(|r| *r > 0.0 || r.is_nan()) {
+            outcome(b.set_radius(r * u_len));
+        }
+        if let Some(m) = edit.material {
+            outcome(b.set_material(m));
+        }
+        if let Some(k) = edit.kind {
+            b.kind = k;
+            changed = true;
+        }
+        if let Some(p) = position {
+            b.position = p * u_len;
+            changed = true;
+        }
+        if let Some(v) = velocity {
+            b.velocity = v * u_vel;
+            changed = true;
+        }
+        changed
+    }
+
     fn add_body_ui(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new("addbody").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             ui.label("name");
@@ -1799,6 +1880,15 @@ impl App {
         // Pressing "Add body" again adds "New planet 2", not a second body of
         // the same name, which a saved scenario would refuse to reload.
         let name = self.sim.system.unique_name(&name);
+        // The explicit state is used when there is no body to orbit; a
+        // component typed as infinity or NaN would put the body at NaN.
+        if self.new_around.is_none() {
+            for (what, v) in [("position", self.new_pos), ("velocity", self.new_vel)] {
+                if !Vec3::from(v).is_finite() {
+                    return Err(format!("the {what} must be finite, not [{}, {}, {}]", v[0], v[1], v[2]));
+                }
+            }
+        }
         // Built as a scenario table (and the shell's `add`) builds it: a
         // mass alone gives a uniform sphere of the material; with a radius
         // too, a two-layer fit when a core is chosen, else a uniform body of
@@ -4677,5 +4767,106 @@ mod tests {
             let moved = app.view.project(at_centre, rect).0.distance(rect.center());
             assert!(moved > 20.0, "yaw {yaw}, pitch {pitch}: the centre moved {moved} points");
         }
+    }
+
+    /// The body editor, "Add a body", the projectile panel and the trail
+    /// span refuse a number that is not finite, with an error saying why.
+    /// A drag value takes `inf`, `nan` or `1e400` (which reads as
+    /// infinity) as typed, and a position, velocity or speed so typed went
+    /// into the system as it was: every force, energy and position read
+    /// NaN from the next step on, with nothing to say why and no way back
+    /// but Reset. A mass or radius so typed, which the structure has
+    /// always refused, snapped back without a word; one of zero or less
+    /// is still passed over in silence, being what the field reads while
+    /// "0.5" is typed. An infinite trail span stopped the trails being
+    /// sampled at all. The system is left unmarked by a refused entry,
+    /// and a finite entry beside a refused one is still applied.
+    #[test]
+    fn an_entry_that_is_not_finite_is_refused_with_an_error() {
+        let mut app = App::new();
+        let u = app.units;
+        let earth = app.sim.system.find("Earth").map(|b| b.id()).expect("Earth");
+        let before = app.sim.system.get(earth).cloned().expect("Earth");
+        let generation = app.sim.system.generation();
+        for (position, velocity) in [
+            (Some([f64::INFINITY, 0.0, 0.0]), None),
+            (None, Some([0.0, f64::NAN, 0.0])),
+            (Some([1.0, f64::NEG_INFINITY, 0.0]), Some([f64::NAN; 3])),
+        ] {
+            app.error = None;
+            assert!(!app.apply_body_edit(earth, BodyEdit { position, velocity, ..Default::default() }));
+            assert!(app.error.as_deref().is_some_and(|e| e.contains("must be finite")), "{:?}", app.error);
+            assert_eq!(app.sim.system.get(earth), Some(&before));
+            assert_eq!(app.sim.system.generation(), generation, "a refused entry leaves the system unmarked");
+        }
+        for (mass, radius) in [(Some(f64::INFINITY), None), (Some(f64::NAN), None), (None, Some(f64::NAN)), (None, Some(f64::INFINITY))] {
+            app.error = None;
+            assert!(!app.apply_body_edit(earth, BodyEdit { mass, radius, ..Default::default() }));
+            assert!(app.error.as_deref().is_some_and(|e| e.contains("positive") && e.contains("finite")), "{:?}", app.error);
+            assert_eq!(app.sim.system.get(earth), Some(&before));
+        }
+        for (mass, radius) in [(Some(0.0), None), (Some(-1.0), None), (None, Some(0.0)), (None, Some(-1.0))] {
+            app.error = None;
+            assert!(!app.apply_body_edit(earth, BodyEdit { mass, radius, ..Default::default() }));
+            assert!(app.error.is_none(), "a keystroke on the way to a number: {:?}", app.error);
+            assert_eq!(app.sim.system.get(earth), Some(&before));
+        }
+        // A finite velocity beside a refused position is applied.
+        app.error = None;
+        let edit = BodyEdit { position: Some([f64::INFINITY, 0.0, 0.0]), velocity: Some([0.0, 5.0, 0.0]), ..Default::default() };
+        assert!(app.apply_body_edit(earth, edit));
+        let b = app.sim.system.get(earth).expect("Earth");
+        assert_eq!((b.position, b.velocity), (before.position, Vec3::new(0.0, 5.0, 0.0) * u.velocity()));
+        assert!(app.error.is_some());
+        app.error = None;
+        assert!(app.apply_body_edit(earth, BodyEdit { mass: Some(2.0 * before.mass() / u.mass), ..Default::default() }));
+        assert!((app.sim.system.get(earth).unwrap().mass() / (2.0 * before.mass()) - 1.0).abs() < 1e-12);
+        assert!(app.error.is_none());
+        assert!(!app.apply_body_edit(earth, BodyEdit::default()), "nothing edited, nothing applied");
+        // "Add a body" at an explicit state, and on an orbit of infinite inclination.
+        app.new_around = None;
+        let n = app.sim.system.len();
+        app.new_pos = [f64::INFINITY, 0.0, 0.0];
+        assert!(app.build_new_body().unwrap_err().contains("position must be finite"));
+        app.new_pos = [1.0, 2.0, 3.0];
+        app.new_vel = [0.0, f64::NAN, 0.0];
+        assert!(app.build_new_body().unwrap_err().contains("velocity must be finite"));
+        assert_eq!(app.sim.system.len(), n);
+        app.new_vel = [0.0, 1.0, 0.0];
+        assert!(app.build_new_body().is_ok());
+        app.new_around = app.sim.system.find("Sun").map(|b| b.id());
+        app.new_i = f64::INFINITY;
+        assert!(app.build_new_body().unwrap_err().contains("inclination must be a finite angle"));
+        assert_eq!(app.sim.system.len(), n + 1);
+        // The panel's launches, from a point and from infinity.
+        let trackers = app.sim.trackers.len();
+        app.spawn = Some(Vec3::X * u.length);
+        app.p_v_inf = f64::INFINITY;
+        app.error = None;
+        app.launch_from_spawn();
+        assert!(app.error.as_deref().is_some_and(|e| e.contains("finite position and velocity")), "{:?}", app.error);
+        app.spawn = None;
+        app.error = None;
+        app.launch_from_infinity();
+        assert!(app.error.as_deref().is_some_and(|e| e.contains("excess speed must be positive and finite")), "{:?}", app.error);
+        assert_eq!(app.sim.trackers.len(), trackers);
+        assert!(!app.running);
+        assert!(app.sim.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
+        // The trail span.
+        app.error = None;
+        let span = app.trail_span;
+        for bad in [f64::INFINITY, f64::NAN] {
+            app.trail_span = bad;
+            app.trail_span_edited(span);
+            assert_eq!(app.trail_span, span, "{bad}");
+            assert!(app.error.as_deref().is_some_and(|e| e.contains("trail span must be a finite time")), "{bad}: {:?}", app.error);
+            app.error = None;
+        }
+        app.trail_span = -2.0;
+        app.trail_span_edited(span);
+        assert_eq!((app.trail_span, app.error.is_none()), (1e-9, true));
+        app.trail_span = 3.0;
+        app.trail_span_edited(span);
+        assert_eq!(app.trail_span, 3.0);
     }
 }

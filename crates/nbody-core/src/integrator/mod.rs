@@ -317,6 +317,45 @@ pub(crate) mod tests {
         }
     }
 
+    /// The three splittings are symmetric compositions (each table reads
+    /// the same backwards), so each is its own inverse under `dt → −dt`
+    /// and time-reversible: a hundred steps round an eccentric orbit and a
+    /// hundred back with the step negated return the state to rounding,
+    /// the kick-first schemes' opening kick taken from the cache the last
+    /// forward step left. RK4 is not symmetric and comes back with its
+    /// truncation error, many orders of magnitude more.
+    #[test]
+    fn symmetric_schemes_run_backwards_to_their_start() {
+        let e = 0.6;
+        let rp = 1.0 - e;
+        let start = (Vec3::new(rp, 0.0, 0.0), Vec3::new(0.0, ((1.0 + e) / rp).sqrt(), 0.0));
+        let dt = 2.0 * PI / 300.0;
+        let mut worst_symmetric: f64 = 0.0;
+        let mut rk4 = 0.0;
+        for kind in IntegratorKind::ALL {
+            let mut s = State::new(vec![start.0], vec![start.1]);
+            let mut integ = kind.build();
+            for _ in 0..100 {
+                integ.step(&mut s, dt, &mut kepler_accel);
+            }
+            assert!((s.pos[0] - start.0).norm() > 0.5, "{kind}: a third of the period should carry it away");
+            for _ in 0..100 {
+                integ.step(&mut s, -dt, &mut kepler_accel);
+            }
+            let back = (s.pos[0] - start.0).norm() + (s.vel[0] - start.1).norm();
+            if kind == IntegratorKind::Rk4 {
+                rk4 = back;
+            } else {
+                assert!(back < 1e-10, "{kind}: came back {back:e} from its start");
+                worst_symmetric = worst_symmetric.max(back);
+            }
+        }
+        assert!(
+            rk4 > 1e3 * worst_symmetric.max(1e-13),
+            "RK4 is not reversible, yet came back {rk4:e} (the symmetric schemes {worst_symmetric:e})"
+        );
+    }
+
     /// Each table's kicks and its drifts sum to one whole step, the two
     /// lists differ in length by one in the direction the scheme starts,
     /// and the evaluation count the table implies is the one

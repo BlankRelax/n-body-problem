@@ -66,18 +66,22 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ProjectileError {
-    #[error("excess speed must be positive (got {0})")]
+    #[error("excess speed must be positive and finite (got {0})")]
     NonPositiveSpeed(f64),
-    #[error("impact parameter must be non-negative (got {0})")]
+    #[error("impact parameter must be non-negative and finite (got {0})")]
     NegativeImpactParameter(f64),
     #[error("start distance {start:.4e} m is inside the periapsis {periapsis:.4e} m of the approach hyperbola")]
     StartInsidePeriapsis { start: f64, periapsis: f64 },
-    #[error("start distance must be positive (got {0})")]
+    #[error("start distance must be positive and finite (got {0})")]
     NonPositiveStartDistance(f64),
     #[error("the target system has no bodies")]
     EmptySystem,
-    #[error("approach direction must be a non-zero vector")]
+    #[error("approach direction must be a non-zero finite vector")]
     BadDirection,
+    #[error("offset direction must be a finite vector (got {0})")]
+    BadOffsetDirection(Vec3),
+    #[error("a launch needs a finite position and velocity (got {position} and {velocity})")]
+    NonFiniteState { position: Vec3, velocity: Vec3 },
     #[error(transparent)]
     Structure(#[from] StructureError),
 }
@@ -153,7 +157,13 @@ impl Axes {
 }
 
 fn approach_directions(direction: Vec3, offset: Option<Vec3>) -> Result<(Vec3, Vec3), ProjectileError> {
+    // `try_normalized` is `None` for a vector with an infinite or NaN
+    // component as for the zero vector. An offset like that fell back to
+    // the default offset without a word; it is refused by name.
     let dir = direction.try_normalized().ok_or(ProjectileError::BadDirection)?;
+    if let Some(o) = offset.filter(|o| !o.is_finite()) {
+        return Err(ProjectileError::BadOffsetDirection(o));
+    }
     let off = offset.unwrap_or_else(|| Vec3::Z.cross(dir)).reject_from_unit(dir).try_normalized().unwrap_or_else(|| dir.any_orthonormal());
     Ok((dir, off))
 }
@@ -220,6 +230,13 @@ impl ApproachGeometry {
 /// limit, with the exact time of a radial fall, where it was integrated by
 /// Simpson's rule to a few parts in a million. With `mu = 0` nothing pulls
 /// and the path is a straight line past the focus at distance `b`.
+///
+/// The speed, the impact parameter and the start distance must be finite
+/// as well as of the right sign (NaN fails each test, as it fails every
+/// comparison): `--v-inf inf` (or `1e400`, which reads as infinity) put
+/// the projectile at NaN with "periapsis NaN after NaN", `--distance inf`
+/// at `(-inf, NaN, NaN)`, and `--b inf` was refused as a start inside a
+/// periapsis of infinity, none of them saying what was wrong.
 pub fn approach_geometry(
     mu: f64,
     v_inf: f64,
@@ -228,13 +245,13 @@ pub fn approach_geometry(
     direction: Vec3,
     offset: Option<Vec3>,
 ) -> Result<ApproachGeometry, ProjectileError> {
-    if v_inf.is_nan() || v_inf <= 0.0 {
+    if !(v_inf > 0.0 && v_inf.is_finite()) {
         return Err(ProjectileError::NonPositiveSpeed(v_inf));
     }
-    if b.is_nan() || b < 0.0 {
+    if !(b >= 0.0 && b.is_finite()) {
         return Err(ProjectileError::NegativeImpactParameter(b));
     }
-    if d.is_nan() || d <= 0.0 {
+    if !(d > 0.0 && d.is_finite()) {
         return Err(ProjectileError::NonPositiveStartDistance(d));
     }
     let (dir, off) = approach_directions(direction, offset)?;
@@ -367,7 +384,9 @@ pub fn inject(system: &mut NBodySystem, spec: &ProjectileSpec) -> Result<(BodyId
 /// energy (zero when the launch is already bound), and an escape is declared
 /// once the projectile has receded beyond the larger of its launch distance
 /// and three times the system's extent. A name already in use gets a
-/// numeric suffix.
+/// numeric suffix. A position or velocity with an infinite or NaN
+/// component is refused: a speed typed as `inf` in the GUI's panel put a
+/// body of infinite velocity into the system, NaN everywhere a step later.
 pub fn inject_at(
     system: &mut NBodySystem,
     name: impl Into<String>,
@@ -377,6 +396,9 @@ pub fn inject_at(
 ) -> Result<(BodyId, ProjectileTracker), ProjectileError> {
     if system.is_empty() {
         return Err(ProjectileError::EmptySystem);
+    }
+    if !(position.is_finite() && velocity.is_finite()) {
+        return Err(ProjectileError::NonFiniteState { position, velocity });
     }
     let extent = system.extent();
     let original_ids = system.ids();
@@ -1242,6 +1264,51 @@ mod tests {
             approach_geometry(0.0, v_inf, b, 2.0, Vec3::X, None),
             Err(ProjectileError::StartInsidePeriapsis { start, periapsis }) if start == 2.0 && periapsis == b
         ));
+    }
+
+    /// A speed, impact parameter or start distance that is infinite is
+    /// refused by name, as NaN and the wrong sign are: `--v-inf inf` (and
+    /// `1e400`, which reads as infinity) put the projectile at NaN with
+    /// "periapsis NaN after NaN", `--distance inf` at `(-inf, NaN, NaN)`,
+    /// and `--b inf` was refused as a start inside a periapsis of
+    /// infinity. An offset direction with an infinite component fell back
+    /// to the default offset without a word, and a launch from a point
+    /// took an infinite velocity (a speed typed as `inf` in the GUI's
+    /// panel) into the system, NaN everywhere a step later.
+    #[test]
+    fn an_approach_that_is_not_finite_is_refused() {
+        let (mu, v_inf, b, d) = (1.0, 0.7, 2.5, 40.0);
+        assert!(approach_geometry(mu, v_inf, b, d, Vec3::X, Some(Vec3::Y)).is_ok());
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let e = approach_geometry(mu, bad, b, d, Vec3::X, None).unwrap_err();
+            assert!(matches!(e, ProjectileError::NonPositiveSpeed(_)) && e.to_string().contains("positive and finite"), "{e}");
+            let e = approach_geometry(mu, v_inf, bad, d, Vec3::X, None).unwrap_err();
+            assert!(matches!(e, ProjectileError::NegativeImpactParameter(_)) && e.to_string().contains("non-negative and finite"), "{e}");
+            let e = approach_geometry(mu, v_inf, b, bad, Vec3::X, None).unwrap_err();
+            assert!(matches!(e, ProjectileError::NonPositiveStartDistance(_)) && e.to_string().contains("positive and finite"), "{e}");
+            let e = approach_geometry(mu, v_inf, b, d, Vec3::new(bad, 0.0, 0.0), None).unwrap_err();
+            assert!(matches!(e, ProjectileError::BadDirection), "{e}");
+            let e = approach_geometry(mu, v_inf, b, d, Vec3::X, Some(Vec3::new(0.0, bad, 0.0))).unwrap_err();
+            assert!(matches!(e, ProjectileError::BadOffsetDirection(_)) && e.to_string().contains("finite vector"), "{e}");
+        }
+        // The same through a system: `inject` refuses the spec, and
+        // `inject_at` a state with an infinite or NaN component.
+        let mut s = NBodySystem::new(1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-9).unwrap();
+        assert!(inject(&mut s, &ProjectileSpec::new("p", rock.clone(), f64::INFINITY, 1.0)).is_err());
+        assert!(inject(&mut s, &ProjectileSpec::new("p", rock.clone(), 1.0, 1.0).with_start_distance(f64::INFINITY)).is_err());
+        for (position, velocity) in [
+            (Vec3::new(f64::INFINITY, 0.0, 0.0), Vec3::Y),
+            (Vec3::X, Vec3::new(f64::INFINITY, f64::NAN, f64::NAN)),
+            (Vec3::new(0.0, f64::NAN, 0.0), Vec3::Y),
+        ] {
+            let e = inject_at(&mut s, "p", rock.clone(), position, velocity).unwrap_err();
+            assert!(matches!(e, ProjectileError::NonFiniteState { .. }), "{e:?}");
+            assert!(e.to_string().starts_with("a launch needs a finite position and velocity"), "{e}");
+        }
+        assert_eq!(s.len(), 1, "nothing was added");
+        assert!(inject_at(&mut s, "p", rock, Vec3::X, Vec3::Y).is_ok());
     }
 
     /// A start distance of zero or less, or NaN, is refused by name: at
