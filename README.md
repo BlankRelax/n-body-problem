@@ -576,7 +576,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 219 unit tests and a doctest, among them:
+`cargo test --workspace` runs 220 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -618,7 +618,12 @@ feature.
   how `nbody info`, `show` and the body editor read the Pythagorean
   bodies, which start at rest. Thrown out at the escape speed it is
   parabolic, faster hyperbolic, and a near-parabolic ellipse keeps the
-  apoapsis `p/(1 − e)` gives. The Hill radius those three report is
+  apoapsis `p/(1 − e)` gives. A body that nothing pulls on (a scenario
+  of `G = 0`) is on the straight line it flies along, the limit `e = ∞`
+  of a hyperbola with `a = 0`, its periapsis the line's closest point to
+  the primary and its `v∞` its speed, where the eccentricity vector was
+  0/0 and every report of such a scenario read `e = NaN`, `q = NaN` and
+  a Hill radius of NaN. The Hill radius those three report is
   taken at the periapsis, `q (m/3M)^{1/3}`, which every conic has:
   `a(1 − e)` for an ellipse, `|a|(e − 1)` for a hyperbola and zero for a
   fall from rest, where they fed the formula `|a|` with `e` clamped to
