@@ -148,6 +148,16 @@ pub fn state_from_elements(mu: f64, el: &Elements) -> Result<(Vec3, Vec3), Orbit
 }
 
 /// Osculating elements of a body with relative position `r` and velocity `v`.
+///
+/// With nothing to pull on it (`mu = 0`, a system of `G = 0`) the body
+/// flies straight on, which is the limit `e → ∞` of a hyperbola: `a =
+/// μ/v²` is zero, and the periapsis is the line's closest point to the
+/// focus, `h/v` away (the body's own position when it is at rest). The
+/// eccentricity vector `(v² r − (r·v) v)/μ` points at that point (it is
+/// `v² r_⊥/μ`, with `r_⊥` the part of `r` across `v`) and grows without
+/// bound, so the angles are taken from its direction and `e` is infinite.
+/// Taken as written it was 0/0, and every report of a `G = 0` scenario
+/// read `e = NaN`, `q = NaN` and a Hill radius of NaN.
 pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
     let tiny = 1e-11;
     let rn = r.norm();
@@ -156,8 +166,18 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
     let hn = h.norm();
     let n = Vec3::Z.cross(h);
     let nn = n.norm();
-    let e_vec = (r * (v2 - mu / rn) - v * r.dot(v)) / mu;
-    let e = e_vec.norm();
+    let free = mu == 0.0;
+    // The eccentricity vector and its length; for the straight line the
+    // direction of its closest point, `r_⊥`, and infinity.
+    let (e_vec, e) = if free {
+        (r.reject_from_unit(v.normalized()), f64::INFINITY)
+    } else {
+        let e_vec = (r * (v2 - mu / rn) - v * r.dot(v)) / mu;
+        (e_vec, e_vec.norm())
+    };
+    // The vector's own length, which the angles below divide by: `e`
+    // itself wherever that is finite.
+    let e_len = e_vec.norm();
     let energy = 0.5 * v2 - mu / rn;
     let p = hn * hn / mu;
 
@@ -176,6 +196,7 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
     };
     let a = match kind {
         OrbitKind::Parabolic => f64::INFINITY,
+        _ if free => 0.0,
         _ => -mu / (2.0 * energy),
     };
 
@@ -192,7 +213,7 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
         let w = e_vec.y.atan2(e_vec.x);
         (if h.z >= 0.0 { w } else { -w }).rem_euclid(2.0 * PI)
     } else {
-        let mut w = (n.dot(e_vec) / (nn * e)).clamp(-1.0, 1.0).acos();
+        let mut w = (n.dot(e_vec) / (nn * e_len)).clamp(-1.0, 1.0).acos();
         if e_vec.z < 0.0 {
             w = 2.0 * PI - w;
         }
@@ -211,15 +232,24 @@ pub fn elements_from_state(mu: f64, r: Vec3, v: Vec3) -> OrbitalElements {
             }
             u
         }
+    } else if free && e_len == 0.0 {
+        // Straight through the focus: the periapsis is the focus itself,
+        // a quarter turn ahead on the way in and behind on the way out.
+        if r.dot(v) < 0.0 {
+            1.5 * PI
+        } else {
+            0.5 * PI
+        }
     } else {
-        let mut nu = (e_vec.dot(r) / (e * rn)).clamp(-1.0, 1.0).acos();
+        let mut nu = (e_vec.dot(r) / (e_len * rn)).clamp(-1.0, 1.0).acos();
         if r.dot(v) < 0.0 {
             nu = 2.0 * PI - nu;
         }
         nu
     };
 
-    let periapsis = p / (1.0 + e);
+    // The straight line's periapsis is `r_⊥` itself, where `p/(1 + e)` is ∞/∞.
+    let periapsis = if free { e_len } else { p / (1.0 + e) };
     // The apoapsis as `a(1 + e)` rather than `p/(1 − e)`: the two agree,
     // and the radial ellipse (`p = 0`, `e = 1`) has one, `2a`, where the
     // quotient is 0/0.
@@ -632,6 +662,62 @@ mod tests {
         assert_eq!(back.kind, OrbitKind::Elliptic);
         assert_relative_eq!(back.elements.a, 2.0, max_relative = 1e-6);
         assert_relative_eq!(back.apoapsis.unwrap(), back.elements.semi_latus_rectum() / (1.0 - back.elements.e), max_relative = 1e-9);
+    }
+
+    /// With nothing to pull on it (`mu = 0`, a system of `G = 0`) a body
+    /// flies straight on, the limit `e → ∞` of a hyperbola: `a = μ/v²` is
+    /// zero, the periapsis is the line's closest point to the focus, `h/v`
+    /// away, and `v∞` is the speed itself, with no period or apoapsis.
+    /// Taken as written the eccentricity vector was 0/0, and `nbody info`,
+    /// `show` and the body editor read `e = NaN`, `q = NaN` and a Hill
+    /// radius of NaN for every body of such a scenario. The angles are the
+    /// line's: a body at (3, 4) moving along −x, prograde, has yet to reach
+    /// its closest point (0, 4), so the argument of periapsis is 90° and
+    /// the true anomaly 2π − acos(4/5); past it the anomaly is acos(4/5).
+    /// A body at rest has its own position for periapsis, a line through
+    /// the focus a periapsis of zero a quarter turn ahead, none of them
+    /// draws a conic, and the straight line `approach_geometry` makes at
+    /// `mu = 0` has the periapsis the elements read off its state.
+    #[test]
+    fn without_gravity_the_elements_are_those_of_a_straight_line() {
+        let (r, v) = (Vec3::new(3.0, 4.0, 0.0), Vec3::new(-2.0, 0.0, 0.0));
+        let el = elements_from_state(0.0, r, v);
+        assert_eq!(el.kind, OrbitKind::Hyperbolic);
+        assert!(!el.is_bound());
+        assert_eq!(el.elements.a, 0.0);
+        assert!(el.elements.e.is_infinite() && el.elements.e > 0.0);
+        assert_relative_eq!(el.periapsis, 4.0, max_relative = 1e-12);
+        assert_eq!((el.apoapsis, el.period, el.v_infinity), (None, None, Some(2.0)));
+        assert_relative_eq!(el.specific_energy, 2.0, max_relative = 1e-12);
+        assert_eq!(el.elements.inclination, 0.0);
+        assert_relative_eq!(el.elements.arg_periapsis, 0.5 * PI, max_relative = 1e-12);
+        assert_relative_eq!(el.elements.true_anomaly, 2.0 * PI - (0.8f64).acos(), max_relative = 1e-12);
+        let past = elements_from_state(0.0, Vec3::new(-3.0, 4.0, 0.0), v);
+        assert_relative_eq!(past.elements.true_anomaly, (0.8f64).acos(), max_relative = 1e-12);
+        assert_relative_eq!(past.periapsis, 4.0, max_relative = 1e-12);
+        // Out of the plane: the angles describe the line's closest point.
+        let (r3, v3) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.5, -1.0, 0.25));
+        let el3 = elements_from_state(0.0, r3, v3);
+        let h3 = r3.cross(v3);
+        let closest = r3.reject_from_unit(v3.normalized());
+        assert_relative_eq!(el3.periapsis, h3.norm() / v3.norm(), max_relative = 1e-12);
+        assert_relative_eq!(el3.elements.inclination, (h3.z / h3.norm()).acos(), max_relative = 1e-12);
+        let from_angles = perifocal_to_inertial(&el3.elements, Vec3::X);
+        assert!((from_angles - closest.normalized()).norm() < 1e-12, "{from_angles} vs {}", closest.normalized());
+        assert_relative_eq!(el3.elements.true_anomaly.cos(), closest.norm() / r3.norm(), max_relative = 1e-12);
+        assert!(el3.elements.true_anomaly > PI, "still on its way to the closest point");
+        // At rest: where it is, it stays.
+        let still = elements_from_state(0.0, r, Vec3::ZERO);
+        assert_eq!((still.periapsis, still.elements.true_anomaly, still.v_infinity), (5.0, 0.0, Some(0.0)));
+        assert!(still.elements.e.is_infinite() && still.elements.a == 0.0);
+        // Straight through the focus.
+        let through = |vy: f64| elements_from_state(0.0, Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, vy, 0.0));
+        assert_eq!((through(-1.0).periapsis, through(-1.0).elements.true_anomaly), (0.0, 1.5 * PI));
+        assert_eq!((through(1.0).periapsis, through(1.0).elements.true_anomaly), (0.0, 0.5 * PI));
+        assert!(conic_points(0.0, r, v, 50, 100.0).is_empty());
+        assert_eq!(hill_radius_at(el.periapsis, 1e-3, 1.0), 4.0 * (1e-3f64 / 3.0).cbrt());
+        let geo = crate::projectile::approach_geometry(0.0, 2.0, 3.0, 5.0, Vec3::X, None).unwrap();
+        assert_relative_eq!(elements_from_state(0.0, geo.position, geo.velocity).periapsis, 3.0, max_relative = 1e-12);
     }
 
     #[test]

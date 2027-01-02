@@ -314,7 +314,12 @@ body released from rest, with `e = 1` and no angular momentum, is on the
 degenerate ellipse `a = −μ/2ε` with its apoapsis where it starts and a
 period of twice the fall time, not on a parabola; only an energy that
 vanishes against `μ/r` is parabolic, and the apoapsis is taken as
-`a(1 + e)`, which the radial ellipse has where `p/(1 − e)` is 0/0. Kepler's
+`a(1 + e)`, which the radial ellipse has where `p/(1 − e)` is 0/0. With
+`μ = 0` (a system of `G = 0`) the path is a straight line, the limit
+`e → ∞`: `a` is zero, the periapsis is the line's closest point to the
+focus, `h/v` away, and the angles are taken from the direction of the
+eccentricity vector, `v² r_⊥/μ`, whose length is infinite
+(`without_gravity_the_elements_are_those_of_a_straight_line`). Kepler's
 equation is solved by Newton iteration in both the elliptic (`E − e sin E =
 M`) and hyperbolic (`e sinh H − H = M`) forms. The elliptic iteration starts
 at `E = π` for `e ≥ 0.8`, from which it converges for every `e < 1`. The
@@ -493,7 +498,9 @@ Everything internal is SI. Scenario files declare a unit system (for
 instance au, solar masses and years, in which `G ≈ 4π²`) and are converted
 on load; outputs are converted back. The gravitational constant is a field
 of the system, so textbook problems with `G = 1` are expressed by overriding
-it in the scenario.
+it in the scenario. A `g` that is negative, infinite or NaN is refused when
+the file is built (`Scenario::build`, `a_negative_g_is_refused`); zero is
+allowed, and every body then flies straight on.
 
 ## References
 

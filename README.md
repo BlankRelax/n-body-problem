@@ -312,9 +312,10 @@ both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
 `radius`, `material` or `core` they already fix, a `core` without both
 the `mass` and the `radius` the two-layer fit needs, a negative
-`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, a
-`duration` or `max_time` that is not positive, or a number that would put
-a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
+`softening`, a negative `g` (gravity that repels; zero, under which
+nothing pulls, is allowed), a Barnes–Hut `theta` that is negative, NaN or
+infinite, a `duration` or `max_time` that is not positive, or a number
+that would put a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
 `g`, `v_infinity`, `impact_parameter` or `start_distance` written as `inf`
 or `nan`. The unit names in
 the comments below each have longer spellings too (`kilometre`,
@@ -575,7 +576,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 217 unit tests and a doctest, among them:
+`cargo test --workspace` runs 221 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -617,7 +618,12 @@ feature.
   how `nbody info`, `show` and the body editor read the Pythagorean
   bodies, which start at rest. Thrown out at the escape speed it is
   parabolic, faster hyperbolic, and a near-parabolic ellipse keeps the
-  apoapsis `p/(1 − e)` gives. The Hill radius those three report is
+  apoapsis `p/(1 − e)` gives. A body that nothing pulls on (a scenario
+  of `G = 0`) is on the straight line it flies along, the limit `e = ∞`
+  of a hyperbola with `a = 0`, its periapsis the line's closest point to
+  the primary and its `v∞` its speed, where the eccentricity vector was
+  0/0 and every report of such a scenario read `e = NaN`, `q = NaN` and
+  a Hill radius of NaN. The Hill radius those three report is
   taken at the periapsis, `q (m/3M)^{1/3}`, which every conic has:
   `a(1 − e)` for an ellipse, `|a|(e − 1)` for a hyperbola and zero for a
   fall from rest, where they fed the formula `|a|` with `e` clamped to
@@ -716,7 +722,15 @@ feature.
   shell's vectors and the panels, with an error saying what was wrong
   and nothing changed, a field showing the body's own value again on
   the next frame; a mass or radius typed so, which snapped back without
-  a word, says why too.
+  a word, says why too. A negative `g`, gravity that repels, is refused
+  with them: a file of `g = -39.478` (the au–solar–year value with its
+  sign turned) built and ran, its dynamical time NaN, so an adaptive
+  step nothing else bounded was infinite and `run` crossed each interval
+  in one step, `nbody info` read a periapsis and a Hill radius below
+  zero and the comet's flight time as `-3.84 year`, and a body placed by
+  its `orbit` was refused for its gravitational parameter, naming no
+  key; the approach geometry refuses a negative `μ` by name too, and
+  `g = 0`, under which nothing pulls, still builds.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in
@@ -840,6 +854,10 @@ feature.
   body has no potential and so no virial ratio, which `status`, `nbody
   info` and the GUI's bottom bar leave out with a dash rather than print
   as NaN, as they did for the giant impact until Theia was launched.
+* **`nbody info`** reads without a NaN or an infinity for every preset,
+  and for a scenario of `G = 0` writes the straight line's `e = inf` and
+  nothing else that is not a number: its periapsis and Hill radius are
+  those of the line's closest point to the primary.
 * **The collision log** writes its impact and escape speeds in the
   scenario's units, as every other line of a report and of the GUI's
   event log does: Theia's bounce and merger in km/hour, a `G = 1` merger
