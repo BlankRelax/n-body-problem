@@ -576,7 +576,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 220 unit tests and a doctest, among them:
+`cargo test --workspace` runs 221 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -854,6 +854,10 @@ feature.
   body has no potential and so no virial ratio, which `status`, `nbody
   info` and the GUI's bottom bar leave out with a dash rather than print
   as NaN, as they did for the giant impact until Theia was launched.
+* **`nbody info`** reads without a NaN or an infinity for every preset,
+  and for a scenario of `G = 0` writes the straight line's `e = inf` and
+  nothing else that is not a number: its periapsis and Hill radius are
+  those of the line's closest point to the primary.
 * **The collision log** writes its impact and escape speeds in the
   scenario's units, as every other line of a report and of the GUI's
   event log does: Theia's bounce and merger in km/hour, a `G = 1` merger

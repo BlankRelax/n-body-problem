@@ -39,7 +39,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p nbody-gui --target wasm32-unknown-unknown -- -D warnings
-      # 220 unit tests and a doctest: the physics, the shell and the GUI's
+      # 221 unit tests and a doctest: the physics, the shell and the GUI's
       # logic, the latter laid out headless.
       - run: cargo test --workspace
       # dist/ (the static site) and dist-single/ (the one-file build).

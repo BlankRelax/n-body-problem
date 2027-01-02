@@ -19,6 +19,7 @@ use repl::Shell;
 use report::{sig, Units};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -546,19 +547,31 @@ fn cmd_preset(name: Option<String>, output: Option<PathBuf>) -> Result<()> {
 
 fn cmd_info(scenario: &str) -> Result<()> {
     let mut shell = open(scenario)?;
+    print!("{}", info_report(&mut shell));
+    Ok(())
+}
+
+/// What `nbody info` prints for the loaded scenario: its description and
+/// units, the body table, the status, the osculating elements about the
+/// most massive body, each other body's Hill radius and Roche limits
+/// relative to it, the shortest dynamical time and the step it suggests,
+/// and the scenario's own projectile.
+fn info_report(shell: &mut Shell) -> String {
     let u = shell.units.clone();
-    println!("== {} ==", shell.name);
+    let mut out = String::new();
+    let _ = writeln!(out, "== {} ==", shell.name);
     if !shell.scenario.description.is_empty() {
-        println!("{}", shell.scenario.description);
+        let _ = writeln!(out, "{}", shell.scenario.description);
     }
-    println!("units: {}", u.sys);
-    print!("{}", report::body_table(&shell.sim.system, &u));
-    print!("{}", report::status(&mut shell.sim, &u));
-    print!("{}", report::elements_table(&shell.sim.system, None, &u));
+    let _ = writeln!(out, "units: {}", u.sys);
+    out.push_str(&report::body_table(&shell.sim.system, &u));
+    out.push_str(&report::status(&mut shell.sim, &u));
+    out.push_str(&report::elements_table(&shell.sim.system, None, &u));
     if let Some(primary) = shell.sim.system.most_massive().cloned() {
-        println!("Stability scales relative to {}:", primary.name);
+        let _ = writeln!(out, "Stability scales relative to {}:", primary.name);
         let l = &u.spec.length;
-        println!(
+        let _ = writeln!(
+            out,
             "{:<14} {:>16} {:>18} {:>18}  note",
             "name",
             format!("Hill r [{l}]"),
@@ -584,7 +597,8 @@ fn cmd_info(scenario: &str) -> Result<()> {
             } else {
                 ""
             };
-            println!(
+            let _ = writeln!(
+                out,
                 "{:<14} {:>16} {:>18} {:>18}  {}",
                 b.name,
                 sig(hill / u.sys.length),
@@ -601,7 +615,8 @@ fn cmd_info(scenario: &str) -> Result<()> {
         shell.sim.system.softening,
     );
     if t_dyn.is_finite() {
-        println!(
+        let _ = writeln!(
+            out,
             "shortest two-body dynamical time {} (period {}); a fixed step of {} gives 1000 steps per shortest orbit",
             u.time(t_dyn),
             u.time(2.0 * std::f64::consts::PI * t_dyn),
@@ -609,7 +624,8 @@ fn cmd_info(scenario: &str) -> Result<()> {
         );
     }
     if let Some(p) = &shell.projectile {
-        println!(
+        let _ = writeln!(
+            out,
             "projectile: {} ({}), v_inf = {}, b = {}, direction {}",
             p.name,
             u.mass(p.structure.mass()),
@@ -618,7 +634,7 @@ fn cmd_info(scenario: &str) -> Result<()> {
             format_args!("[{}, {}, {}]", sig(p.direction.x), sig(p.direction.y), sig(p.direction.z))
         );
     }
-    Ok(())
+    out
 }
 
 #[cfg(test)]
@@ -670,6 +686,50 @@ mod tests {
         }
         assert_eq!(positive_time(Some(2.5), "--max-time").unwrap(), Some(2.5));
         assert_eq!(positive_time(None, "--max-time").unwrap(), None);
+    }
+
+    /// `nbody info` reads without a NaN or an infinity in it, for every
+    /// preset and for a scenario of `G = 0`: the report gathers the
+    /// bodies, the status, the osculating elements and the Hill and Roche
+    /// scales, and a degenerate orbit has turned up as NaN in one or
+    /// another of them before (a lone body's virial ratio, a fall from
+    /// rest's parabola, and under `G = 0` every eccentricity, periapsis
+    /// and Hill radius). Under `G = 0` the one infinity is the
+    /// eccentricity, the straight line's; its periapsis is the line's
+    /// closest point to the primary, 1 au for a body at 1 au moving across
+    /// the line of sight, and the Hill radius is taken there.
+    #[test]
+    fn info_reports_read_without_a_nan() {
+        let non_finite = |text: &str| -> Vec<String> {
+            text.split(|c: char| c.is_whitespace() || "[](),;:=".contains(c))
+                .filter(|w| matches!(*w, "NaN" | "inf" | "-inf" | "+inf"))
+                .map(str::to_string)
+                .collect()
+        };
+        for (name, _) in presets::names() {
+            let mut shell = open(name).unwrap();
+            let report = info_report(&mut shell);
+            assert!(non_finite(&report).is_empty(), "{name}: {report}");
+            assert!(report.starts_with(&format!("== {} ==\n", shell.name)), "{name}: {report}");
+            for heading in ["units: ", "Osculating elements relative to", "Stability scales relative to"] {
+                assert!(report.contains(heading), "{name}: no {heading:?} in {report}");
+            }
+        }
+        let text = "[units]\nlength = \"au\"\nmass = \"solar\"\ntime = \"year\"\n[simulation]\ng = 0\n\
+                    [[bodies]]\nname = \"Sun\"\nmass = 1\n[[bodies]]\nname = \"Rock\"\nmass = 3e-6\n\
+                    position = [1, 0, 0]\nvelocity = [0, 6.28, 0]\n";
+        let sc = Scenario::from_toml(text).unwrap();
+        let mut shell = Shell::from_built(sc.build().unwrap(), "free".into(), sc).unwrap();
+        let report = info_report(&mut shell);
+        assert_eq!(non_finite(&report), ["inf"], "{report}");
+        let row = report.lines().find(|l| l.starts_with("Rock ") && l.ends_with("NO")).unwrap_or_else(|| panic!("{report}"));
+        let fields: Vec<&str> = row.split_whitespace().collect();
+        assert_eq!(&fields[..5], ["Rock", "0", "inf", "0.000", "-"], "{row}");
+        assert!((fields[5].parse::<f64>().unwrap() - 1.0).abs() < 1e-6, "{row}");
+        let scales = report.lines().find(|l| l.starts_with("Rock ") && l.ends_with("unbound")).unwrap_or_else(|| panic!("{report}"));
+        let hill: f64 = scales.split_whitespace().nth(1).unwrap().parse().unwrap();
+        assert!((hill - (3e-6f64 / 3.0).cbrt()).abs() < 1e-6, "{scales}");
+        assert!(!report.contains("shortest two-body dynamical time"), "{report}");
     }
 
     /// `nbody preset` lists the presets under their theme headings, as the
