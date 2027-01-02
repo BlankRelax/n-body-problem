@@ -312,9 +312,10 @@ both an `orbit` and a `position` or `velocity`, an orbit given both a
 `true_anomaly` and a `mean_anomaly`, `layers` given beside the `mass`,
 `radius`, `material` or `core` they already fix, a `core` without both
 the `mass` and the `radius` the two-layer fit needs, a negative
-`softening`, a Barnes–Hut `theta` that is negative, NaN or infinite, a
-`duration` or `max_time` that is not positive, or a number that would put
-a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
+`softening`, a negative `g` (gravity that repels; zero, under which
+nothing pulls, is allowed), a Barnes–Hut `theta` that is negative, NaN or
+infinite, a `duration` or `max_time` that is not positive, or a number
+that would put a body at NaN or infinity: a `position`, `velocity`, eccentricity, angle,
 `g`, `v_infinity`, `impact_parameter` or `start_distance` written as `inf`
 or `nan`. The unit names in
 the comments below each have longer spellings too (`kilometre`,
@@ -575,7 +576,7 @@ feature.
 
 ## 10. How we know it works
 
-`cargo test --workspace` runs 217 unit tests and a doctest, among them:
+`cargo test --workspace` runs 219 unit tests and a doctest, among them:
 
 * **Force = −∇U** by finite differences on a softened 5-body configuration.
 * **Barnes–Hut vs direct summation:** identical at θ = 0, RMS error < 1 % at
@@ -716,7 +717,15 @@ feature.
   shell's vectors and the panels, with an error saying what was wrong
   and nothing changed, a field showing the body's own value again on
   the next frame; a mass or radius typed so, which snapped back without
-  a word, says why too.
+  a word, says why too. A negative `g`, gravity that repels, is refused
+  with them: a file of `g = -39.478` (the au–solar–year value with its
+  sign turned) built and ran, its dynamical time NaN, so an adaptive
+  step nothing else bounded was infinite and `run` crossed each interval
+  in one step, `nbody info` read a periapsis and a Hill radius below
+  zero and the comet's flight time as `-3.84 year`, and a body placed by
+  its `orbit` was refused for its gravitational parameter, naming no
+  key; the approach geometry refuses a negative `μ` by name too, and
+  `g = 0`, under which nothing pulls, still builds.
 * **Saved snapshots** rebuild to the same bodies and keep the source
   scenario's duration, `[projectile]` and `[view]`, converted with the
   bodies when they are saved in other units (a 2 au/year projectile in

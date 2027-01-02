@@ -431,9 +431,17 @@ impl Scenario {
         // eccentricity or angle (a TOML file writes them as `inf` and
         // `nan`) a body at NaN, which the barycentric shift then spread
         // over every other body, and an infinite `v_infinity` or
-        // `start_distance` a projectile at NaN.
-        if let Some(gu) = self.simulation.g.filter(|g| !g.is_finite()) {
-            return Err(ScenarioError::Simulation(format!("g must be a finite number, got {gu}")));
+        // `start_distance` a projectile at NaN. A negative `g` is refused
+        // with them: gravity that repels is a system none of the formulas
+        // here are written for, and one so given ran all the same, with a
+        // dynamical time of NaN (so an adaptive step nothing else bounded
+        // was infinite, and `run` crossed each interval in one step), a
+        // negative periapsis, flight time and Hill radius in every report,
+        // and a body placed by its `orbit` refused for its gravitational
+        // parameter without a word about `g`. Zero is allowed: nothing
+        // pulls, and every body flies straight on.
+        if let Some(gu) = self.simulation.g.filter(|g| !(*g >= 0.0 && g.is_finite())) {
+            return Err(ScenarioError::Simulation(format!("g must be a non-negative finite number, got {gu}")));
         }
         if let Some(p) = &self.projectile {
             use ScenarioError::Projectile;
@@ -987,7 +995,7 @@ orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
             refused(&file(&orbit(&format!("arg_periapsis = {bad}")), ""), &["P", "argument of periapsis must be a finite angle"]);
             refused(&file(&orbit(&format!("true_anomaly = {bad}")), ""), &["P", "true anomaly must be a finite angle"]);
             refused(&file(&orbit(&format!("mean_anomaly = {bad}")), ""), &["P", "mean_anomaly must be a finite angle", shown]);
-            refused(&file("", &format!("[simulation]\ng = {bad}")), &["g must be a finite number", shown]);
+            refused(&file("", &format!("[simulation]\ng = {bad}")), &["g must be a non-negative finite number", shown]);
             let projectile = |key: &str| file("", &format!("[projectile]\nmass = 1e-6\n{key}"));
             refused(&projectile(&format!("v_infinity = {bad}")), &["projectile", "v_infinity must be positive and finite", shown]);
             refused(&projectile(&format!("impact_parameter = {bad}")), &["projectile", "impact_parameter must be non-negative and finite"]);
@@ -1008,6 +1016,43 @@ orbit = { around = "Sun", a = -1.0, e = 1.001, mean_anomaly = -30.0 }
         .unwrap();
         assert!(ok.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
         assert_eq!(ok.projectile.unwrap().direction, Vec3::new(2.0, 0.0, 0.0));
+    }
+
+    /// A negative `g`, gravity that repels, is refused when the file is
+    /// built, as `inf` and `nan` are: nothing here is written for it, yet
+    /// a file of `g = -39.478` (the au–solar–year value with its sign
+    /// turned) built and ran, its dynamical time NaN, so an adaptive step
+    /// with no `dt_max` was infinite and `run` crossed each interval in
+    /// one step; `nbody info` read a periapsis and a Hill radius below
+    /// zero and the comet's flight time as `-3.84 year`, while a body
+    /// placed by its `orbit` was refused for "gravitational parameter
+    /// must be positive ... (got -1.3e20)", naming no key. Zero still
+    /// builds (nothing pulls: a body given its state flies straight on,
+    /// and one given an `orbit` is refused, there being no orbit to place
+    /// it on), and so does any positive value.
+    #[test]
+    fn a_negative_g_is_refused() {
+        let file = |g: &str, body: &str| {
+            format!(
+                "[units]\nlength = \"au\"\nmass = \"solar\"\ntime = \"year\"\n[simulation]\ng = {g}\n\
+                 [[bodies]]\nname = \"Sun\"\nmass = 1\n[[bodies]]\nname = \"Rock\"\nmass = 3e-6\n{body}\n"
+            )
+        };
+        let state = "position = [1, 0, 0]\nvelocity = [0, 6.28, 0]";
+        let orbit = "orbit = { around = \"Sun\", a = 1 }";
+        for g in ["-39.478", "-1", "-0.5"] {
+            for body in [state, orbit] {
+                let e = Scenario::from_toml(&file(g, body)).unwrap().build().expect_err(g).to_string();
+                assert!(e.contains("g must be a non-negative finite number") && e.contains(&format!("got {g}")), "{g}: {e}");
+            }
+        }
+        let free = Scenario::from_toml(&file("0", state)).unwrap().build().unwrap();
+        assert_eq!(free.system.g, 0.0);
+        assert!(free.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
+        let e = Scenario::from_toml(&file("0", orbit)).unwrap().build().expect_err("no orbit without gravity").to_string();
+        assert!(e.contains("Rock") && e.contains("gravitational parameter must be positive"), "{e}");
+        let bound = Scenario::from_toml(&file("39.478", orbit)).unwrap().build().unwrap();
+        assert!(bound.system.bodies().iter().all(|b| b.position.is_finite() && b.velocity.is_finite()));
     }
 
     /// A misspelt key is refused by name instead of silently falling back

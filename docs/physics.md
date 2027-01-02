@@ -493,7 +493,9 @@ Everything internal is SI. Scenario files declare a unit system (for
 instance au, solar masses and years, in which `G ≈ 4π²`) and are converted
 on load; outputs are converted back. The gravitational constant is a field
 of the system, so textbook problems with `G = 1` are expressed by overriding
-it in the scenario.
+it in the scenario. A `g` that is negative, infinite or NaN is refused when
+the file is built (`Scenario::build`, `a_negative_g_is_refused`); zero is
+allowed, and every body then flies straight on.
 
 ## References
 

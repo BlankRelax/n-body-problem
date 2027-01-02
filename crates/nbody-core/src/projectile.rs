@@ -74,6 +74,8 @@ pub enum ProjectileError {
     StartInsidePeriapsis { start: f64, periapsis: f64 },
     #[error("start distance must be positive and finite (got {0})")]
     NonPositiveStartDistance(f64),
+    #[error("gravitational parameter must be non-negative and finite (got {0})")]
+    NegativeMu(f64),
     #[error("the target system has no bodies")]
     EmptySystem,
     #[error("approach direction must be a non-zero finite vector")]
@@ -236,7 +238,11 @@ impl ApproachGeometry {
 /// comparison): `--v-inf inf` (or `1e400`, which reads as infinity) put
 /// the projectile at NaN with "periapsis NaN after NaN", `--distance inf`
 /// at `(-inf, NaN, NaN)`, and `--b inf` was refused as a start inside a
-/// periapsis of infinity, none of them saying what was wrong.
+/// periapsis of infinity, none of them saying what was wrong. So must
+/// `mu`, which may be zero but not negative: gravity that repels has no
+/// approach hyperbola, and taken as given it made `a`, the periapsis and
+/// the flight time negative ("periapsis -0.028 au after -3.84 year" for
+/// the comet of a scenario with `g < 0`).
 pub fn approach_geometry(
     mu: f64,
     v_inf: f64,
@@ -255,6 +261,9 @@ pub fn approach_geometry(
         return Err(ProjectileError::NonPositiveStartDistance(d));
     }
     let (dir, off) = approach_directions(direction, offset)?;
+    if !(mu >= 0.0 && mu.is_finite()) {
+        return Err(ProjectileError::NegativeMu(mu));
+    }
     if mu == 0.0 {
         // The limit e → ∞ (a → 0) of the hyperbola below: a straight line
         // along `dir`, displaced by `b` towards `off`, at `v∞` throughout.
@@ -1324,6 +1333,33 @@ mod tests {
             approach_geometry(1.0, 1.0, 2.0, 0.5, Vec3::X, None),
             Err(ProjectileError::StartInsidePeriapsis { start, .. }) if start == 0.5
         ));
+    }
+
+    /// A negative gravitational parameter, gravity that repels, has no
+    /// approach hyperbola and is refused by name, as NaN and infinity
+    /// are: taken as given, `a = μ/v∞²` and with it the periapsis and the
+    /// flight time came out negative ("periapsis -0.028 au after -3.84
+    /// year" for the comet of a scenario with `g < 0`). Through a system
+    /// of `G < 0`, `inject` refuses the spec and adds nothing, and the
+    /// default run time falls back to its floor; `mu = 0` is still the
+    /// straight line.
+    #[test]
+    fn a_negative_gravitational_parameter_is_refused() {
+        for mu in [-1.0, -1e-300, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            let e = approach_geometry(mu, 1.0, 0.5, 10.0, Vec3::X, None).unwrap_err();
+            assert!(matches!(e, ProjectileError::NegativeMu(x) if x.is_nan() == mu.is_nan() && (x == mu || mu.is_nan())), "{mu}: {e:?}");
+            assert!(e.to_string().starts_with("gravitational parameter must be non-negative and finite"), "{e}");
+        }
+        assert!(approach_geometry(0.0, 1.0, 0.5, 10.0, Vec3::X, None).is_ok());
+        let mut s = NBodySystem::new(-1.0);
+        s.add(Body::uniform("M", Material::Iron, 1.0, Vec3::ZERO, Vec3::ZERO).unwrap());
+        let rock = SphericalStructure::uniform_with_mass(Material::Rock, 1e-9).unwrap();
+        let spec = ProjectileSpec::new("p", rock, 1.0, 0.5);
+        assert!(matches!(inject(&mut s, &spec), Err(ProjectileError::NegativeMu(_))));
+        assert_eq!(s.len(), 1, "nothing was added");
+        assert_eq!(default_max_time(&s, &spec, 7.0), 7.0, "a spec the geometry refuses gets the floor");
+        s.g = 1.0;
+        assert!(inject(&mut s, &spec).is_ok());
     }
 
     /// The time a run gives a projectile when nothing says: the floor, or
